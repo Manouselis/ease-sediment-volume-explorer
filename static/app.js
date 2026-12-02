@@ -264,6 +264,8 @@
         state.view = savedMethod === 'kriging' ? 'uncertainty' : 'bed';
         renderResults();
         setBusy(false);
+      } else {
+        await inspectSurvey();
       }
     } catch { showError(browserFetch ? 'browserEngineError' : 'networkError'); }
     finally { $('load-demo').disabled = false; $('load-demo').querySelector('span').textContent = t('demo'); }
@@ -349,10 +351,11 @@
   async function inspectSurvey() {
     if (state.busy) return;
     const errorTarget = 'inspect-error';
-    if (!state.files.survey) return showError('inspectFileRequired', {}, false, errorTarget);
+    if (!state.demo && !state.files.survey) return showError('inspectFileRequired', {}, false, errorTarget);
     clearError();
     const form = new FormData();
-    form.append('survey', state.files.survey);
+    if (state.demo) form.append('demo', 'true');
+    else form.append('survey', state.files.survey);
     for (const [key,id] of [['crs','crs'],['vertical_datum','vertical-datum'],['z_convention','z-convention']]) form.append(key,$(id).value.trim());
     if (!appendSurveyPreprocessing(form, errorTarget)) return;
     resetResults(false);

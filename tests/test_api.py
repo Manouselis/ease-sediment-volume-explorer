@@ -90,6 +90,25 @@ def test_generated_demo_reference_cannot_be_a_previous_survey(client):
     assert response.json()["error"]["code"] == "invalid_reference"
 
 
+def test_rws_demo_inspection_without_upload_or_reference(client):
+    demo = {"demo": "true"}
+    response = client.post("/api/inspect", data=demo)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["point_count"] == 12000
+    assert result["crs"] == "EPSG:28992"
+    assert result["vertical_datum"] == "NAP"
+    assert "summary" not in result
+    for key, value, code in (
+        ("crs", "EPSG:32631", "crs_mismatch"),
+        ("vertical_datum", "ODN", "datum_mismatch"),
+        ("z_convention", "depth", "invalid_config"),
+    ):
+        response = client.post("/api/inspect", data=demo | {key: value})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == code
+
+
 def test_real_rws_example_end_to_end(client):
     assert client.get("/").status_code == 200
     assert client.get("/api/health").json()["foundation"] == "GeoUtils"

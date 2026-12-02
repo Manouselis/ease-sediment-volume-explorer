@@ -36,7 +36,7 @@ The browser assets, including Plotly, are local after setup. The app and include
 
 ## First calculation
 
-1. Click **Load Dutch bathymetry**. This loads 12,000 genuine Rijkswaterstaat multibeam-derived bathymetry cells near Utrecht, in metres RD New/NAP.
+1. Click **Load Dutch bathymetry** to preview 12,000 Rijkswaterstaat multibeam-derived bathymetry cells near Utrecht in metres RD New/NAP. Use **Inspect survey without a reference** to reopen the preview.
 2. Review the reference: a **hypothetical** flat design at −6.5 m NAP, not an official canal profile.
 3. Click **Run Analysis**. View the difference map, 3D bed and measured-bed map.
 4. Review coverage and warnings, then download the ZIP, cell CSV, point CSV, GeoTIFF or JSON summary.

@@ -39,7 +39,7 @@ def dispatch(path: str, fields_json: str, files_json: str) -> str:
             if path == "/api/inspect":
                 response = server.inspect_upload(
                     uploads["survey"], fields["crs"], fields["vertical_datum"],
-                    fields["z_convention"], uploads["sounding"],
+                    fields["z_convention"], uploads["sounding"], fields.get("demo") == "true",
                 )
             elif path == "/api/analyze":
                 if server.RUNS.exists():

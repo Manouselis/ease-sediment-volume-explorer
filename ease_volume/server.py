@@ -14,7 +14,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .core import MAX_SURVEY_MB, MAX_UPLOAD_MB, MIB, AnalysisConfig, AnalysisError, analyze, inspect_survey
+from .core import (MAX_SURVEY_MB, MAX_UPLOAD_MB, MIB, AnalysisConfig, AnalysisError,
+                   analyze, canonical_datum, inspect_survey, validate_crs)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
@@ -87,10 +88,26 @@ def save_sounding(upload: UploadFile | None, folder: Path) -> Path | None:
     return path
 
 
+def check_demo_coordinates(crs: str, datum: str, convention: str, expected_crs: str):
+    if not validate_crs(crs).equals(validate_crs(expected_crs)):
+        raise AnalysisError("crs_mismatch")
+    if canonical_datum(datum) != "NAP":
+        raise AnalysisError("datum_mismatch")
+    if convention != "elevation":
+        raise AnalysisError("invalid_config", fields=["z_convention"])
+
+
 @app.post("/api/inspect")
-def inspect_upload(survey: UploadFile = File(...), crs: str = Form("EPSG:28992"),
+def inspect_upload(survey: UploadFile | None = File(None), crs: str = Form("EPSG:28992"),
                    vertical_datum: str = Form("NAP"), z_convention: str = Form("elevation"),
-                   sounding: UploadFile | None = File(None)):
+                   sounding: UploadFile | None = File(None), demo: bool = Form(False)):
+    if demo:
+        if sounding is not None:
+            raise AnalysisError("preprocess_coordinates")
+        check_demo_coordinates(crs, vertical_datum, z_convention, demo_info()["crs"])
+        return inspect_survey(DATA / "demo_current.csv", crs, z_convention, vertical_datum)
+    if survey is None:
+        raise AnalysisError("invalid_config")
     RUNS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="inspect-", dir=RUNS) as folder:
         path = save_upload(survey, Path(folder), "input_survey", limit_mb=MAX_SURVEY_MB)
@@ -124,13 +141,7 @@ def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(F
         raise AnalysisError("preprocess_coordinates")
     if demo:
         # Validate types first, then prevent relabelling authoritative metadata.
-        from .core import canonical_datum, validate_crs
-        if not validate_crs(settings.crs).equals(validate_crs(info["crs"])):
-            raise AnalysisError("crs_mismatch")
-        if canonical_datum(settings.vertical_datum) != "NAP":
-            raise AnalysisError("datum_mismatch")
-        if settings.z_convention != "elevation":
-            raise AnalysisError("invalid_config", fields=["z_convention"])
+        check_demo_coordinates(settings.crs, settings.vertical_datum, settings.z_convention, info["crs"])
     result_id = uuid.uuid4().hex
     folder = RUNS / result_id
     folder.mkdir(parents=True)

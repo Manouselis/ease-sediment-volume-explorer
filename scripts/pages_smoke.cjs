@@ -179,6 +179,13 @@ async function summary(page) {
 
     await page.locator('#load-demo').click();
     await page.locator('#demo-source').waitFor();
+    await finished(page,'#survey-preview');
+    assert.match(await page.locator('#preview-stats').textContent(), /12,000/);
+    assert.equal(await page.locator('#results').isVisible(), false);
+    await page.locator('#inspect-survey').click();
+    await page.waitForFunction(() => document.querySelector('#analysis-form').getAttribute('aria-busy') === 'false');
+    assert.deepEqual(await page.locator('.form-error:not([hidden])').allTextContents(), []);
+    assert.match(await page.locator('#preview-stats').textContent(), /12,000/);
     await page.locator('#surface-method').selectOption('tin');
     await page.locator('#run-analysis').click();
     await finished(page,'#results');
