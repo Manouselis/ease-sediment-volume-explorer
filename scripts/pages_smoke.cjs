@@ -12,6 +12,10 @@ const view = (page, name) => page.locator('[data-view="' + name + '"]');
 const screenshot = (page, name) => page.screenshot({path:path.join(qa, name)});
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} differs from ${b}`);
 
+async function open(page, id) {
+  const panel = page.locator('#' + id);
+  if (!await panel.evaluate(details => details.open)) await panel.locator(':scope > summary').click();
+}
 async function finished(page, selector) {
   await page.waitForFunction(target => {
     const result = document.querySelector(target);
@@ -73,8 +77,8 @@ async function summary(page) {
 
     assert.equal(await page.locator('#rosbag-controls').evaluate(details => details.open), true);
     await page.locator('#rosbag-folder').setInputFiles(path.join(fixtures,'rosbag'));
-    await page.locator('#rosbag-inspect').click();
     await finished(page,'#rosbag-review');
+    await open(page, 'recording-details');
     await page.waitForFunction(() => document.getElementById('rosbag-image').data?.[0]?.type === 'heatmap');
     assert.match(await page.locator('#rosbag-stats').textContent(), /Decoded sonar frames2/);
     assert.equal(await page.locator('#run-analysis').isDisabled(), true);
@@ -85,7 +89,10 @@ async function summary(page) {
     assert.equal(report.volume_available, false);
     assert.equal(await page.locator('#cloud-controls').evaluate(details => details.open), true);
     assert.equal(await page.locator('#cloud-mode').inputValue(), 'survey');
+    assert.equal(await page.locator('#cloud-scope').inputValue(), 'whole');
+    assert.equal(await page.locator('#cloud-mode').isVisible(), false);
     assert.equal(await page.locator('#cloud-window').inputValue(), '6');
+    await open(page, 'cloud-options');
     await page.locator('#cloud-mode').selectOption('index');
     await page.locator('#cloud-use-frame').click();
     await page.locator('#cloud-build').click();
@@ -132,37 +139,52 @@ async function summary(page) {
     assert.equal((await save(page, '#cloud-export')).suggestedFilename(), 'synthetic-experimental-returns.zip');
 
     await page.locator('#rosbag-folder').setInputFiles(path.join(fixtures,'bed-rosbag'));
-    await page.locator('#rosbag-inspect').click();
     await page.waitForFunction(() => document.getElementById('rosbag-stats').textContent.includes('Decoded sonar frames10'));
-    await page.locator('#bed-settings summary').click();
-    await page.locator('#cloud-time').fill('0');
-    await page.locator('#bed-duration').fill('15');
+    assert.equal(await page.locator('#cloud-scope').inputValue(),'whole');
+    assert.equal(await page.locator('#cloud-mode').isVisible(),false);
+    await screenshot(page,'browser-rosbag-simple.png');
+    await page.locator('#cloud-build').click();
+    await finished(page,'#cloud-result');
+    assert.match(await page.locator('#cloud-summary').textContent(), /2,560 points displayed · Accepted pings 10/);
+    assert.match((await save(page,'#cloud-export')).suggestedFilename(), /whole-recording-ply/);
     await page.locator('#bed-pick').click();
     await finished(page,'#bed-result');
     await page.waitForFunction(() => document.getElementById('bed-overlay').data?.[1]?.x?.length > 0);
-    await page.locator('#bed-reviewed').check();
+    await page.locator('#bed-result summary').filter({hasText:'Exclude or restore returns'}).click();
     await page.locator('#bed-toggle-beam').click();
-    assert.equal(await page.locator('#bed-reviewed').isChecked(),false);
-    await page.locator('#bed-reviewed').check();
+    await page.locator('#bed-use').click();
+    assert.equal(await page.locator('#bed-use').isDisabled(), true);
+    assert.equal(await page.locator('#surface-method').isVisible(), false);
+    await open(page, 'bed-downloads');
     const bed = await save(page, '#bed-export');
     assert.match(fs.readFileSync(await bed.path(),'utf8'), /^x,y,z,sonar_ping,sonar_beam/);
-    await page.locator('#bed-use').click();
     assert.equal(await page.locator('#vertical-datum').inputValue(), 'ROS bag local up');
     assert.ok(await page.locator('#reference-mode option[value="profile"]').isDisabled());
     await page.locator('#reference-elevation').fill('-1');
-    await page.locator('#reference-note').fill('Synthetic flat design in local metres');
+    assert.equal(await page.locator('#reference-note').inputValue(), '');
+    assert.equal(await page.locator('#reference-note').evaluate(input => input.required), false);
+    await open(page, 'volume-controls');
     await page.locator('#cell-size').fill('.1');
     await page.locator('#run-analysis').click();
     await finished(page,'#results');
     const flat = (await summary(page)).summary;
     assert.equal(flat.source_kind,'reviewed_ros_bed');
+    assert.equal(flat.reference_note, '');
+    assert.equal(await page.locator('.reference-description').isVisible(), false);
     assert.ok(Math.abs(flat.positive_volume_m3 / flat.valid_area_m2 - .28) < .008);
+    const wholeRunBundle = await save(page, '#export-bundle');
+    assert.ok(fs.readFileSync(await wholeRunBundle.path()).includes('observed-swath.geojson'));
+    await page.locator('#max-edge').fill('3.5');
+    assert.equal(await page.locator('#bed-use').isDisabled(), true);
+    assert.equal(await page.locator('#results').isVisible(), false);
+    await page.locator('#run-analysis').click();
+    await finished(page,'#results');
+    assert.equal((await summary(page)).provenance.configuration.max_edge, 3.5);
 
-    await page.locator('#bed-export-fields details summary').click();
+    await page.getByText('Use a surveyed NAP height tie',{exact:true}).click();
     await page.locator('#bed-nap').fill('1.72');
     await page.locator('#bed-control').fill('Synthetic height tie and independently known flat bed');
     assert.equal(await page.locator('#results').isVisible(),false);
-    await page.locator('#bed-reviewed').check();
     await page.locator('#bed-use').click();
     await page.locator('#reference-mode').selectOption('profile');
     await page.locator('#profile-coverage').selectOption('area');
@@ -192,6 +214,7 @@ async function summary(page) {
 
     await page.locator('#reference-mode').selectOption('constant');
     await page.locator('#reference-elevation').fill('0');
+    await page.getByText('Describe this reference (optional)',{exact:true}).click();
     await page.locator('#reference-note').fill('Synthetic flat design');
     await page.locator('#surface-method').selectOption('kriging');
     await page.locator('#kriging-model').selectOption('gaussian');
@@ -218,6 +241,7 @@ async function summary(page) {
     await finished(page,'#survey-preview');
     assert.match(await page.locator('#survey-preview').textContent(), /25/);
 
+    await page.locator('#reference-mode').selectOption('file');
     await page.locator('#reference-type').selectOption('previous');
     await page.locator('#reference-file').setInputFiles(path.join(fixtures,'survey.zip'));
     await page.locator('#reference-note').fill('Same synthetic PointZ survey');
@@ -244,6 +268,7 @@ async function summary(page) {
     await geotiff.saveAs(path.join(qa,'browser-difference.tif'));
 
     await page.locator('#survey-file').setInputFiles(path.join(fixtures,'paired-survey.csv'));
+    await open(page, 'survey-options');
     await page.locator('#survey-preprocess').check();
     await page.locator('#survey-sounding').setInputFiles(path.join(fixtures,'SNDG00001'));
     await page.locator('#inspect-survey').click();
@@ -318,13 +343,13 @@ async function summary(page) {
     const mobile = await browser.newPage({viewport:{width:390,height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:1});
     await mobile.goto(base);
     await mobile.getByRole('link',{name:'Analyse your own survey'}).click();
-    await mobile.locator('#survey-drop').waitFor();
+    await mobile.getByText('Drop your survey here',{exact:true}).waitFor();
     assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot(mobile,'mobile-explorer.png');
     await mobile.close();
     assert.deepEqual(errors,[]);
     assert.deepEqual(sends,[], 'Browser runtimes must not POST survey data');
-    console.log('Direct upload, browser TIN/Kriging, PointZ, compressed GeoTIFF, paired SND, exports and mobile passed');
+    console.log('Direct upload, whole ROS recording cloud and volume, browser TIN/Kriging, PointZ, GeoTIFF, SND, exports and mobile passed');
   } finally {
     await browser.close();
   }

@@ -56,6 +56,8 @@ class RosBedReview(BaseModel):
     picker: BedPicker
     window_s: tuple[float, float] | None = None
     operator_excluded: int = Field(default=0, ge=0)
+    whole_recording: bool = False
+    analysis_spacing_m: float | None = None
     nap_offset_m: float | None = None
     nap_control: str = Field(default="", max_length=500)
 
@@ -107,8 +109,7 @@ class AnalysisConfig(BaseModel):
             raise AnalysisError("units_not_meters")
         if canonical_datum(config.vertical_datum) in {"", "UNKNOWN", "UNSPECIFIED"} or canonical_datum(config.reference_vertical_datum) in {"", "UNKNOWN", "UNSPECIFIED"}:
             raise AnalysisError("missing_vertical_datum")
-        if not config.reference_note.strip():
-            raise AnalysisError("invalid_reference", field="reference_note")
+        config.reference_note = config.reference_note.strip()
         if config.reference_mode in {"constant", "profile"} and config.reference_type != "design":
             raise AnalysisError("invalid_reference", field="reference_mode")
         if config.ros_bed:
@@ -538,11 +539,13 @@ def compare_design_profile(source: Points, config: AnalysisConfig, boundary_path
 
 def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path | None,
             config: AnalysisConfig, output_dir: Path, source_metadata: dict | None = None,
-            sounding_path: Path | None = None) -> dict:
+            sounding_path: Path | None = None, sonar_support_path: Path | None = None) -> dict:
     if config.reference_mode == "profile" and survey_path.suffix.lower() not in {".zip", ".csv", ".txt", ".xyz"}:
         raise AnalysisError("profile_points_required")
     source = load_points(survey_path, config.crs, config.z_convention, config.vertical_datum)
     if (source.sonar_index is not None) != (config.ros_bed is not None) or (config.ros_bed and sounding_path):
+        raise AnalysisError("bed_review_required")
+    if sonar_support_path is not None and not (config.ros_bed and config.ros_bed.whole_recording):
         raise AnalysisError("bed_review_required")
     use, review = screen_survey_heights(source, sounding_path, config.crs, config.z_convention, config.vertical_datum)
     profile = config.design_profile if config.reference_mode == "profile" else None
@@ -576,7 +579,13 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
             raise AnalysisError("insufficient_coverage")
     footprint = bed_surface.footprint
     if source.sonar_index is not None:
-        footprint = footprint.intersection(recorded_swath(source.xyz, source.sonar_index, accepted, config.max_edge))
+        if config.ros_bed.whole_recording:
+            if sonar_support_path is None:
+                raise AnalysisError("insufficient_coverage")
+            observed = load_boundary(sonar_support_path, config.crs)
+        else:
+            observed = recorded_swath(source.xyz, source.sonar_index, accepted, config.max_edge)
+        footprint = footprint.intersection(observed)
     reference_source = None
     reference_surface = None
     if config.reference_mode == "file":

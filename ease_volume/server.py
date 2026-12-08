@@ -21,6 +21,7 @@ from .core import (MAX_SURVEY_MB, MAX_UPLOAD_MB, MIB, AnalysisConfig, AnalysisEr
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 RUNS = ROOT / "runs"
+SONAR_RUNS = RUNS / "sonar"
 app = FastAPI(title="EASE bathymetric surface comparison", version="0.2.0")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
@@ -147,17 +148,69 @@ def inspect_rosbag_upload(recording: list[UploadFile] = File(...)):
 
 @app.post("/api/rosbag/cloud")
 def rosbag_cloud_upload(recording: list[UploadFile] = File(...), config: str = Form(...)):
+    with uploaded_recording(recording) as paths:
+        return rosbag_cloud(paths, config)
+
+
+def rosbag_cloud(paths, config):
     from .sonar_cloud import build_cloud, cloud_request
+    from .sonar_run import process_run
+    import sys
 
     settings = cloud_request(config)
-    with uploaded_recording(recording) as paths:
+    if not settings.whole_run:
         return build_cloud(paths, settings)
+    if sys.platform == "emscripten" and SONAR_RUNS.exists():
+        shutil.rmtree(SONAR_RUNS)
+    run_id = uuid.uuid4().hex
+    folder = SONAR_RUNS / run_id
+    folder.mkdir(parents=True)
+    try:
+        return process_run(paths, settings, folder) | {"run_id": run_id}
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def sonar_run_folder(run_id):
+    if len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+        raise AnalysisError("bed_review_required")
+    return SONAR_RUNS / run_id
+
+
+@app.get("/api/rosrun/{run_id}/page/{page}")
+def rosrun_page(run_id: str, page: int):
+    from .sonar_run import read_page
+    try:
+        return read_page(sonar_run_folder(run_id), page)
+    except (OSError, ValueError) as error:
+        raise AnalysisError("bed_review_required") from error
+
+
+@app.get("/api/rosrun/{run_id}/cloud")
+def rosrun_cloud(run_id: str):
+    path = sonar_run_folder(run_id) / "whole-recording-ply.zip"
+    if not path.is_file():
+        raise AnalysisError("cloud_window")
+    return FileResponse(path, filename=path.name)
+
+
+@app.post("/api/rosrun/{run_id}/bed")
+def rosrun_bed(run_id: str, selection: str = Form(...)):
+    from .sonar_run import prepare_run
+    return prepare_run(sonar_run_folder(run_id), selection)
+
+
+@app.delete("/api/rosrun/{run_id}")
+def rosrun_remove(run_id: str):
+    shutil.rmtree(sonar_run_folder(run_id), ignore_errors=True)
+    return {"removed": True}
 
 
 @app.post("/api/analyze")
 def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(False), survey: UploadFile | None = File(None),
                  reference: UploadFile | None = File(None), boundary: UploadFile | None = File(None),
-                 sounding: UploadFile | None = File(None)):
+                 sounding: UploadFile | None = File(None), sonar_support: UploadFile | None = File(None)):
     try:
         config_data = json.loads(config)
         if not isinstance(config_data, dict):
@@ -202,7 +255,8 @@ def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(F
             reference_path = DATA / "demo_reference.csv"
         boundary_path = save_upload(boundary, input_dir, "input_boundary") if boundary else (DATA / "demo_boundary.geojson" if demo else None)
         sounding_path = save_sounding(sounding, input_dir)
-        result = analyze(survey_path, reference_path, boundary_path, settings, folder, metadata, sounding_path)
+        sonar_path = save_upload(sonar_support, input_dir, "sonar_support") if sonar_support else None
+        result = analyze(survey_path, reference_path, boundary_path, settings, folder, metadata, sounding_path, sonar_path)
         exports = {"summary": "summary.json", "bundle": "bundle.zip"}
         names = ["summary.json"]
         if "summary" in result:
@@ -214,6 +268,8 @@ def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(F
         with zipfile.ZipFile(folder / "bundle.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
             for name in names:
                 bundle.write(folder / name, arcname=name)
+            if sonar_path is not None:
+                bundle.write(sonar_path, arcname="observed-swath.geojson")
             for path in sorted(folder.glob("*_kriging_*.tif")):
                 bundle.write(path, arcname=path.name)
         result["id"] = result_id

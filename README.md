@@ -110,28 +110,26 @@ command is also available. [Design profile guide](docs/DESIGN_PROFILES.md)
 
 Limits: 100 MiB per survey file, 25 MiB per reference, boundary or SND file, 100,000 points per surface, and 500,000 input raster/output grid cells. Use a representative canal subsection for this MVP. Format validation cannot establish that a CSV's declared units or datum are truthful.
 
-In **Measured waterbed**, use **Preprocess survey with Hydromagic SND** to pair an original survey export with its matching sounding file. Inspection and analysis exclude points whose height correction is missing. Confirm the retained NAP elevations before estimating volume. [Hydromagic export review](docs/HYDROMAGIC_REVIEW.md)
+Under **Survey coordinates and preprocessing**, use **Preprocess survey with Hydromagic SND** to pair an original survey export with its matching sounding file. Inspection and analysis exclude points whose height correction is missing. Confirm the retained NAP elevations before estimating volume. [Hydromagic export review](docs/HYDROMAGIC_REVIEW.md)
 
 ## ROS bag review
 
-Expand **Review a ROS bag recording**, choose one ROS 2 Humble SQLite3
-recording folder and click **Inspect recording**. Review the sonar frames,
-GPS track and split gaps, then download the JSON report. Use the existing
-XYZ upload when calibrated bed elevations and a matching reference are
-available. [ROS bag guide](docs/ROSBAG_REVIEW.md)
+Choose one recording folder under **ROS bag recording**. EASE opens the
+split files together. **Build point cloud** processes the whole recording
+and provides a preview and PLY download. For a short window, a single ping,
+or custom calibration, open **Recording, calibration and filters**.
+[Point cloud guide](docs/SONAR_CLOUD.md)
 
-In **Acoustic point cloud**, choose a frame in metres to use the built-in
-experimental EASE Sonoptix ECHO calibration or load a custom JSON file.
-A merged window shows the accepted boat positions over the returns and
-highlights the time window on the full GPS track. Download the PLY with its
-acoustic returns XYZ and provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
+For a volume scenario, choose **Find bed returns for volume**. Review the
+picks, then select **Accept reviewed bed and set reference**. Enter a flat
+reference elevation in the displayed height datum and run the analysis.
+Standard designs require a surveyed NAP tie and the applicable profile
+details. Reference notes are optional. The result uses the supported
+swath. Confirm the bed elevations with independent soundings before using
+the volume as a field estimate. [Bed review guide](docs/SONAR_BED_REVIEW.md)
 
-Open **Review candidate bed returns** to pick echoes across a selected window,
-check them against the sonar image, and exclude unwanted beams or pings. Send
-the reviewed picks directly to the volume calculator. Choose a flat scenario
-in local heights, or supply a surveyed NAP tie to use a documented design
-profile. The result uses the supported swath and remains experimental until
-independent depths confirm the picks. [Bed review guide](docs/SONAR_BED_REVIEW.md)
+**GPS track, sonar frames and recording details** shows the inspection plots
+and lets you download a diagnostic report. [ROS bag guide](docs/ROSBAG_REVIEW.md)
 
 ## Calculation and exports
 

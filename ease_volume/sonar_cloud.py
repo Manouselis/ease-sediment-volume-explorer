@@ -72,7 +72,7 @@ class CloudCalibration(CloudModel):
 
 class CloudRequest(CloudModel):
     mode: Literal["index", "sonar", "survey"] = "index"
-    start_s: float = Field(ge=0, le=86400)
+    start_s: float = Field(default=0, ge=0, le=86400)
     duration_s: float = Field(default=1, gt=0, le=30)
     min_intensity: int = Field(default=8, ge=0, le=255)
     sample_stride: int = Field(default=1, ge=1, le=64)
@@ -80,6 +80,7 @@ class CloudRequest(CloudModel):
     calibration_preset: Literal["ease_echo_6m"] | None = None
     calibration: CloudCalibration | None = None
     bed_picker: BedPicker | None = None
+    whole_run: StrictBool = False
 
 
 @dataclass(frozen=True)
@@ -254,7 +255,7 @@ def decode_poses(parts, store, first: int, last: int, *, require_position: bool 
     return [pose for _, pose in sorted(poses.items()) if pose is not None]
 
 
-def decode_gnss_track(parts, store, first, last, anchor_ns):
+def decode_gnss_track(parts, store, first, last, anchor_ns, fixed_origin=None):
     """Use RTK-fixed receiver UTC, with a receipt-time check for clock plausibility."""
     fixes = {}
     for _, _, receipt, raw in window_messages(parts, "/fmu/out/vehicle_gps_position", GPS, first, last):
@@ -270,15 +271,23 @@ def decode_gnss_track(parts, store, first, last, anchor_ns):
         except (ValueError, AssertionError, IndexError, struct.error, SerdeError):
             continue
     times = sorted(stamp for stamp, value in fixes.items() if value is not None)
-    anchor = bisect_left(times, anchor_ns)
-    if anchor == len(times):
-        return [], np.empty((0, 3)), None
-    stamp = times[anchor]
-    device_id, origin = fixes[stamp]
+    if fixed_origin is None:
+        anchor = bisect_left(times, anchor_ns)
+        if anchor == len(times):
+            return [], np.empty((0, 3)), None
+        stamp = times[anchor]
+        device_id, origin = fixes[stamp]
+    else:
+        stamp = int(fixed_origin["receiver_utc_ns"])
+        device_id = fixed_origin["device_id"]
+        origin = tuple(fixed_origin[key] for key in ("longitude_deg", "latitude_deg", "ellipsoid_height_m"))
     times = [time for time in times if fixes[time][0] == device_id]
+    if not times:
+        return [], np.empty((0, 3)), fixed_origin
     llh = np.array([fixes[time][1] for time in times])
-    ecef = np.column_stack(Transformer.from_crs(4979, 4978, always_xy=True).transform(*llh.T))
-    ned = (ecef - ecef[times.index(stamp)]) @ ned_basis(*origin[:2]).T
+    transform = Transformer.from_crs(4979, 4978, always_xy=True)
+    ecef = np.column_stack(transform.transform(*llh.T))
+    ned = (ecef - transform.transform(*origin)) @ ned_basis(*origin[:2]).T
     return times, ned, {"longitude_deg": origin[0], "latitude_deg": origin[1], "ellipsoid_height_m": origin[2],
                         "receiver_utc_ns": str(stamp), "device_id": device_id, "rtk_fixed_samples": len(times)}
 
@@ -318,19 +327,22 @@ def survey_coordinates(points, pose: Odometry, setup: PoseCalibration) -> np.nda
     return ned[:, [1, 0, 2]] * [1, 1, -1]
 
 
-def make_bundle(points, report: dict) -> str:
+def ply_header(vertex_count, report):
     fields = {"f": "float", "u": "uint"}
     properties = [
         f"property {('uchar' if kind.itemsize == 1 else fields[kind.kind])} {name}"
         for name, (kind, _) in VERTEX_TYPE.fields.items()
     ]
-    header = "\n".join(["ply", "format binary_little_endian 1.0", "comment Acoustic returns in metres",
+    return "\n".join(["ply", "format binary_little_endian 1.0", "comment Acoustic returns in metres",
                         f"comment calibration {report['calibration_status']}", "comment validated_bathymetry false",
-                        f"comment frame {report['frame']}", f"element vertex {len(points)}",
-                        *properties, "end_header", ""])
+                        f"comment frame {report['frame']}", f"element vertex {vertex_count}",
+                        *properties, "end_header", ""]).encode("ascii")
+
+
+def make_bundle(points, report: dict) -> str:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
-        bundle.writestr("returns.ply", header.encode("ascii") + points.tobytes())
+        bundle.writestr("returns.ply", ply_header(len(points), report) + points.tobytes())
         xyz = io.StringIO()
         np.savetxt(xyz, np.column_stack([points[axis] for axis in "xyz"]), delimiter=",",
                    header="x,y,z,acoustic_returns", comments="", fmt="%.9g,%.9g,%.9g,acoustic_return")
@@ -340,13 +352,15 @@ def make_bundle(points, report: dict) -> str:
 
 
 def build_cloud(files: list[Path], settings: CloudRequest) -> dict:
+    if settings.whole_run:
+        raise AnalysisError("cloud_window")
     try:
         return _build_cloud(index_parts(files), settings)
     except (sqlite3.Error, TypeError, OverflowError) as exc:
         raise AnalysisError("rosbag_storage") from exc
 
 
-def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
+def _build_cloud(parts: list[BagPart], settings: CloudRequest, *, section=None, fixed_origin=None, emit=None) -> dict:
     start = parts[0].first_ns
     recording = parts[0].path.stem.rsplit("_", 1)[0]
     requested_calibration = settings.calibration
@@ -361,7 +375,9 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         raise AnalysisError("cloud_window")
     if picker and (settings.mode != "survey" or picker.near_m >= picker.far_m):
         raise AnalysisError("bed_picker_settings")
-    selected = start + round(settings.start_s * SECOND)
+    if section and (settings.mode != "survey" or calibration.pose.position_source != "gnss_utc"):
+        raise AnalysisError("cloud_whole_navigation")
+    selected = section[0] if section else start + round(settings.start_s * SECOND)
     if selected > parts[-1].last_ns:
         raise AnalysisError("cloud_window")
     store = review_types()
@@ -371,14 +387,14 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         use_gnss = setup.position_source == "gnss_utc"
         latency_ns = round((setup.acquisition_latency_s or 0) * SECOND)
         clock_offset_ns = round(setup.sonar_header_to_pose_s * SECOND)
-        end = selected + round(settings.duration_s * SECOND)
+        end = section[1] if section else selected + round(settings.duration_s * SECOND)
         images = window_messages(parts, "/sonar_raw", SONAR, selected, end)
         first_pose, last_pose = selected - latency_ns - 2 * SECOND, end - latency_ns + 2 * SECOND
         poses = decode_poses(parts, store, first_pose, last_pose, require_position=not use_gnss)
         pose_times = [pose.sample_ns for pose in poses]
         if use_gnss:
             gnss_times, gnss_positions, gnss_origin = decode_gnss_track(
-                parts, store, first_pose, max(last_pose, selected + 2 * SECOND), selected,
+                parts, store, first_pose, max(last_pose, selected + 2 * SECOND), selected, fixed_origin,
             )
     else:
         images = window_messages(parts, "/sonar_raw", SONAR, selected - SECOND // 2, selected + SECOND // 2)
@@ -394,7 +410,7 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     reference_reset = None
     for part, row, receipt_ns, payload in images:
         samples += 1
-        if samples > (MAX_BED_PINGS if picker else MAX_PINGS):
+        if samples > (MAX_BED_PINGS if picker else MAX_PINGS) and not emit:
             raise AnalysisError("cloud_size")
         try:
             if payload is None:
@@ -425,7 +441,7 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
                 pose = Odometry(target, position, pose.body_to_ned, pose.reset_counter)
             if reference_reset is None:
                 reference_reset = pose.reset_counter
-            if pose.reset_counter != reference_reset:
+            if not section and pose.reset_counter != reference_reset:
                 exclusions["different_pose_origin"] += 1
                 continue
 
@@ -434,7 +450,8 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
             picked.append((sample_frame(image, msg, samples - 1, elapsed), pose,
                            pick_echoes(image, ranges_table, picker)))
             pings.append({"part": part, "row": row, "sonar_header_ns": str(sec * SECOND + nano),
-                          "bag_receipt_ns": str(receipt_ns), "pose_target_ns": str(target)})
+                          "bag_receipt_ns": str(receipt_ns), "pose_target_ns": str(target),
+                          "reset_counter": pose.reset_counter})
             continue
 
         stride = settings.sample_stride
@@ -444,14 +461,17 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         if settings.mode == "survey":
             points = survey_coordinates(points, pose, setup)
         point_count += len(points)
-        if point_count > MAX_POINTS:
+        if point_count > MAX_POINTS and not emit:
             raise AnalysisError("cloud_size")
         block = np.empty(len(points), dtype=VERTEX_TYPE)
         block["x"], block["y"], block["z"] = points.T
         block["intensity"] = image[rows, beams]
         block["beam_index"], block["sample_index"], block["range_m"] = beams, rows, ranges
         block["ping_sec"], block["ping_nsec"] = sec, nano
-        blocks.append(block)
+        if emit:
+            emit(block)
+        else:
+            blocks.append(block)
         pings.append({"part": part, "row": row, "bag_receipt_ns": str(receipt_ns),
                       "sonar_header_ns": str(sec * SECOND + nano), "frame_id": msg.header.frame_id,
                       "encoding": encoding, "count": len(points)})
@@ -489,6 +509,8 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     if picker:
         return {"report": report | {"kind": "candidate_bed_returns"},
                 "bed_review": review_echoes(picked, calibration, gnss_origin, picker)}
+    if emit:
+        return {"report": report | {"point_count": point_count}}
     preview = {key: sample[key].tolist() for key in ("x", "y", "z", "intensity")}
     return {"report": report, "preview": preview,
             "bundle": make_bundle(points, report) if calibration and len(points) else None}
@@ -501,13 +523,15 @@ def review_echoes(picked, calibration, gnss_origin, picker):
     rows = np.stack(rows)
     ranges = np.asarray(calibration.row_ranges_m)
     keep = continuous_echoes(rows, ranges, [frame["index"] for frame in frames],
-                             [frame["elapsed_s"] for frame in frames], picker.continuity_m)
+                             [frame["elapsed_s"] for frame in frames], picker.continuity_m,
+                             [pose.reset_counter for pose in poses])
     for frame, pose, row, mask in zip(frames, poses, rows, keep):
         beams = np.flatnonzero(mask)
         points, distance = return_coordinates(row[beams], beams, calibration)
         enu = survey_coordinates(points, pose, calibration.pose)
         frame["picks"] = np.column_stack((beams, row[beams], distance, enu)).tolist()
         frame["rd_xy"] = []
+        frame["reset_counter"] = pose.reset_counter
         frame["unpicked"] = {"weak_or_ambiguous_peak": int((row < 0).sum()),
                              "failed_continuity": int(((row >= 0) & ~mask).sum())}
     if gnss_origin and keep.any():

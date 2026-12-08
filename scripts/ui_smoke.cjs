@@ -167,6 +167,8 @@ async function completed(page) {
     assert.match(await page.locator('#reference-note').inputValue(),/-6\.4/);
     assert.equal(await page.locator('#results').isVisible(),false);
     await page.locator('#reference-elevation').fill('-6.5');
+    assert.equal(await page.locator('#cell-size').isVisible(), false);
+    await page.locator('#volume-controls > summary').click();
     await page.locator('#cell-size').fill('2');
     assert.equal(await page.locator('#results').isVisible(),false);
     assert.equal(await page.locator('#export-summary').getAttribute('href'),null,'Old exports must be invalidated.');
@@ -176,13 +178,14 @@ async function completed(page) {
     debug('Real uploaded reference path');
     await page.locator('#reference-mode').selectOption('file');
     await page.locator('#reference-file').setInputFiles(path.join(root,'data','demo_reference.csv'));
+    await page.getByText('Describe this reference (optional)',{exact:true}).click();
     await page.locator('#reference-note').fill('Explicitly assumed design surface at -6.5 m NAP, not a measured sediment boundary.');
     await page.locator('#cell-size').fill('1');
     await page.click('#run-analysis'); await completed(page);
     assert.ok(Math.abs(await readNumber(page,'#metric-above')-2616.7)<.11);
     await page.locator('#reference-type').selectOption('previous');
     assert.equal(await page.locator('#reference-mode').inputValue(),'file');
-    assert.equal(await page.locator('#reference-mode option[value="constant"]').isDisabled(),true);
+    assert.equal(await page.locator('#reference-mode option[value="constant"]').isDisabled(),false);
     await page.locator('#survey-file').setInputFiles({name:'invalid.csv',mimeType:'text/csv',buffer:Buffer.from('wrong,columns\n1,2\n')});
     expectedValidationError=true;
     debug('Invalid CSV negative test');

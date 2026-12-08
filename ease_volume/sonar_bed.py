@@ -34,7 +34,7 @@ def pick_echoes(image, ranges, settings):
     return np.where(accepted, gate[peaks], -1)
 
 
-def continuous_echoes(rows, ranges, ping_numbers, ping_seconds, tolerance):
+def continuous_echoes(rows, ranges, ping_numbers, ping_seconds, tolerance, resets=None):
     """Retain peaks with support from an adjacent beam and an adjacent ping."""
     distance = np.where(rows >= 0, ranges[np.maximum(rows, 0)], np.nan)
     across = np.zeros(rows.shape, dtype=bool)
@@ -43,6 +43,8 @@ def continuous_echoes(rows, ranges, ping_numbers, ping_seconds, tolerance):
     across[:, 1:] |= near
     along = np.zeros(rows.shape, dtype=bool)
     gaps = (np.diff(ping_numbers) != 1) | (np.diff(ping_seconds) > MAX_PING_GAP_S)
+    if resets is not None:
+        gaps |= np.diff(resets) != 0
     near = (abs(np.diff(distance, axis=0)) <= tolerance) & ~gaps[:, None]
     along[:-1] |= near
     along[1:] |= near
@@ -74,8 +76,8 @@ def recorded_swath(xyz, sonar_index, accepted, max_edge):
     for (ping, beam, elapsed), point in zip(sonar_index, xyz):
         if tuple(point[:2]) in accepted_xy:
             points[int(ping), int(beam)] = (point[:2], elapsed)
-    patches = []
-    for ping, beam in points:
+    patches, indices = [], []
+    for ping, beam in sorted(points):
         corners = [(ping, beam), (ping, beam + 1), (ping + 1, beam + 1), (ping + 1, beam)]
         if not all(corner in points for corner in corners):
             continue
@@ -83,9 +85,30 @@ def recorded_swath(xyz, sonar_index, accepted, max_edge):
         if not 0 < c[1] - a[1] <= MAX_PING_GAP_S:
             continue
         patches.append([a[0], b[0], c[0], d[0]])
+        indices.append((ping, beam))
     if not patches:
         return shapely.Polygon()
     coords = np.asarray(patches)
     edges = np.linalg.norm(np.roll(coords, -1, axis=1) - coords, axis=2)
-    polygons = shapely.polygons(coords[(edges <= max_edge).all(axis=1)])
-    return shapely.union_all(polygons[shapely.is_valid(polygons) & (shapely.area(polygons) > 1e-10)])
+    within = (edges <= max_edge).all(axis=1)
+    coords = coords[within]
+    indices = np.asarray(indices)[within]
+    polygons = shapely.polygons(coords)
+    areas = shapely.area(polygons)
+    valid = shapely.is_valid(polygons) & (areas > 1e-10)
+    coords, indices, areas, polygons = coords[valid], indices[valid], areas[valid], polygons[valid]
+    if not len(polygons):
+        return shapely.Polygon()
+    # Collapse adjacent quads into one strip when the outline is simple and
+    # preserves the summed quad area. Folded swaths retain their original quads.
+    breaks = np.flatnonzero(np.any(np.diff(indices, axis=0) != [0, 1], axis=1)) + 1
+    strips = []
+    for first, last in zip(np.r_[0, breaks], np.r_[breaks, len(polygons)]):
+        section = coords[first:last]
+        ring = np.vstack((section[:, 0], section[-1, 1], section[-1, 2], section[::-1, 3]))
+        strip = shapely.Polygon(ring)
+        if strip.is_valid and np.isclose(strip.area, areas[first:last].sum(), rtol=1e-8, atol=1e-10):
+            strips.append(strip)
+        else:
+            strips.extend(polygons[first:last])
+    return shapely.union_all(strips)

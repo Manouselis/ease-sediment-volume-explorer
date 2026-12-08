@@ -14,7 +14,8 @@
     verticalScale: 'auto', cameraRevision: 0, bedPatchFocused: false,
     preview: null, previewView: '3d', previewCameraRevision: 0, analysisBounds: null, inspecting: false,
     profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0, reviewedBagFiles: [], cloud: null,
-    rosBed: null, preBedCoordinates: null, excludedPings: new Set(), excludedPicks: new Set()
+    rosBed: null, sonarSupport: null, preparedBed: null, bedApproved: false, preBedCoordinates: null,
+    excludedPings: new Set(), excludedPicks: new Set()
   };
   const t = key => {
     const value = key.split('.').reduce((o, k) => o?.[k], window.EASE_I18N[state.lang]);
@@ -76,6 +77,7 @@
     renderError();
     renderRosbagSelection();
     if (state.rosbag) renderRosbagReview();
+    renderCloudScope();
     if (state.cloud) renderCloud();
     if (state.preview) renderPreview();
     if (state.result) renderResults();
@@ -84,7 +86,14 @@
   function updateReferenceForm() {
     const reviewingBag = Boolean(state.rosbag && !state.rosBed);
     const bed = state.rosBed;
+    const hasSurvey = Boolean(state.demo || state.files.survey);
     $('bed-survey-note').hidden = !bed;
+    $('survey-options').hidden = !hasSurvey || Boolean(bed);
+    $('inspect-survey').hidden = !hasSurvey;
+    $('survey-drop').classList.toggle('compact', Boolean(state.rosbag));
+    $('survey-format-hint').hidden = Boolean(state.rosbag);
+    $('survey-coordinate-summary').textContent =
+      [$('crs').value.trim(), $('vertical-datum').value.trim(), t($('z-convention').value)].join(' · ');
     for (const id of ['crs', 'vertical-datum']) $(id).readOnly = Boolean(bed);
     $('z-convention').disabled = Boolean(bed);
     $('reference-type').disabled = Boolean(bed);
@@ -95,11 +104,9 @@
     for (const id of ['reference-settings', 'volume-settings', 'calculation-controls']) $(id).hidden = reviewingBag;
     const type = $('reference-type').value;
     $('reference-type-hint').textContent = t(type + 'Hint');
-    $('reference-mode').querySelector('[value="constant"]').disabled = type !== 'design';
-    $('reference-mode').querySelector('[value="profile"]').disabled = type !== 'design' || Boolean(bed && !bed.nap_control);
+    $('reference-mode').querySelector('[value="profile"]').disabled = Boolean(bed && !bed.nap_control);
     $('reference-mode').querySelector('[value="file"]').disabled = Boolean(bed);
     $('reference-required-hint').hidden = type === 'design';
-    if(type !== 'design') $('reference-mode').value = 'file';
     const mode = $('reference-mode').value;
     const profile = mode === 'profile';
     const track = profile && $('profile-coverage').value === 'track';
@@ -115,7 +122,6 @@
     $('survey-preprocess').disabled = Boolean(state.demo || bed);
     $('survey-sounding-field').hidden = !preprocess;
     $('survey-nap-label').hidden = !(profile || preprocess) || (track && preprocess);
-    $('reference-note').required = !profile;
     $('reference-note-hint').textContent = t(profile ? 'profileNoteHint' : 'referenceNoteHint');
     $('volume-settings').disabled = $('volume-controls').hidden = track;
     $('track-processing-note').hidden = !track;
@@ -163,6 +169,11 @@
 
   function showError(key, params = {}, api = false, target = 'form-error') {
     state.error = {key, params, api, target};
+    if (target === 'cloud-error') $('cloud-options').open = true;
+    if (['invalid_crs','missing_vertical_datum','crs_mismatch','inspect_metadata'].includes(key) && !state.rosBed) {
+      $('survey-options').open = true;
+      if ($('reference-mode').value === 'file') $('reference-metadata').open = true;
+    }
     renderError();
   }
   function renderError() {
@@ -203,12 +214,13 @@
   function fileAllowed(file, role) {
     return role === 'boundary' ? /\.(geojson|json)$/i.test(file.name) : /\.(csv|txt|xyz|tif|tiff|zip)$/i.test(file.name);
   }
-  function setFile(role, file, rosBed = null) {
+  function setFile(role, file, rosBed = null, sonarSupport = null) {
     if (state.busy) return;
     clearError();
     if (role === 'survey') {
       if (!rosBed) clearRosbag();
       state.rosBed = rosBed;
+      state.sonarSupport = sonarSupport;
       if (state.files.survey) $('survey-sounding').value = '';
       $('survey-nap-confirmed').checked = false;
       clearPreview();
@@ -223,12 +235,14 @@
       resetResults(); showError(tooLarge ? 'file_too_large' : 'invalidType',{limit_mb:limitMB},tooLarge); return;
     }
     state.files[role] = file;
-    if (role === 'survey' && file) {
-      if (state.demoNoteAuto) {
+    if (role === 'survey') {
+      if (file && state.demoNoteAuto) {
         $('reference-mode').value = 'profile';
         $('reference-note').value = '';
       }
-      state.demo = null; state.demoNoteAuto = false; updateReferenceForm(); renderDemo();
+      if (file) { state.demo = null; state.demoNoteAuto = false; }
+      updateReferenceForm();
+      renderDemo();
     }
     if (role === 'boundary') {
       $('boundary-name').textContent = file ? file.name : t('boundaryUpload');
@@ -326,7 +340,6 @@
           return field.value.trim() ? Number(field.value) : NaN;
         });
       }
-      config.reference_note ||= `${t('profileMode')} ${config.design_profile.code}`;
       Object.assign(config, {reference_crs:'EPSG:28992', reference_vertical_datum:'NAP',
         reference_z_convention:'elevation', reference_elevation:0});
       if (config.design_profile.coverage === 'track') return config;
@@ -376,7 +389,7 @@
 
   function renderRosbagSelection() {
     const files = state.rosbagFiles;
-    $('rosbag-selection').textContent = files.length
+    $('rosbag-selection').textContent = state.inspecting && files.length && !state.rosbag ? t('rosbagLoading') : files.length
       ? t('rosbagSelected').replace('{count}', fmt(files.length, 0)) : '';
     $('rosbag-inspect').disabled = !files.length;
   }
@@ -392,7 +405,8 @@
     state.rosbagFiles.forEach(file => form.append('recording', file, file.name));
     state.inspecting = true;
     setBusy(true);
-    $('rosbag-inspect').textContent = t('rosbagLoading');
+    $('rosbag-inspect').hidden = true;
+    renderRosbagSelection();
     const started = Date.now();
     try {
       const response = await apiFetch('/api/rosbag/inspect', {method:'POST', body:form});
@@ -408,7 +422,13 @@
       clearCloud();
       $('cloud-calibration-choice').value = 'ease_echo_6m';
       $('cloud-calibration').value = '';
-      setCloudTime();
+      $('cloud-mode').value = 'survey';
+      $('cloud-scope').value = 'whole';
+      $('cloud-options').open = false;
+      $('cloud-controls').open = true;
+      $('recording-details').open = false;
+      $('cloud-time').value = '0';
+      updateCloudControls();
       state.demo = null;
       state.files.survey = null;
       $('survey-file').value = $('survey-sounding').value = '';
@@ -424,13 +444,14 @@
       updateReferenceForm();
       renderDemo();
       renderRosbagReview();
-      if ($('rosbag-review').getBoundingClientRect().top >= window.innerHeight) $('rosbag-review').scrollIntoView();
+      $('bed-pick').focus();
     } catch {
       showError(browserFetch ? 'browserEngineError' : 'networkError', {}, false, 'rosbag-error');
     } finally {
       state.inspecting = false;
       setBusy(false);
-      $('rosbag-inspect').textContent = t('rosbagInspect');
+      renderRosbagSelection();
+      $('rosbag-inspect').hidden = Boolean(state.rosbag);
     }
   }
 
@@ -537,6 +558,7 @@
 
   function clearCloud() {
     const hadWindow = state.cloud?.report.mode === 'survey';
+    if (state.cloud?.run_id) apiFetch('/api/rosrun/' + state.cloud.run_id, {method:'DELETE'}).catch(() => {});
     state.cloud = null;
     state.excludedPings.clear();
     state.excludedPicks.clear();
@@ -554,16 +576,29 @@
   function setCloudTime() {
     const frame = state.rosbag?.frames[state.rosbagFrame];
     $('cloud-time').value = frame ? frame.elapsed_s.toFixed(3) : '0';
+    $('cloud-scope').value = 'window';
     updateCloudControls();
+  }
+
+  function renderCloudScope() {
+    const mode = $('cloud-mode').value;
+    $('cloud-scope-summary').textContent = mode === 'survey'
+      ? t($('cloud-scope').value === 'whole' ? 'cloudCurrentWhole' : 'cloudCurrentShort')
+      : t('cloudCurrentPing');
   }
 
   function updateCloudControls() {
     const mode = $('cloud-mode').value;
-    $('cloud-window-field').hidden = mode !== 'survey';
+    const whole = mode === 'survey' && $('cloud-scope').value === 'whole';
+    $('cloud-scope-field').hidden = mode !== 'survey';
+    $('cloud-time-field').hidden = $('bed-duration-field').hidden = whole;
+    $('cloud-window-field').hidden = mode !== 'survey' || whole;
     $('bed-settings').hidden = mode !== 'survey';
+    $('bed-pick').hidden = mode !== 'survey';
     $('cloud-calibration-field').hidden = mode === 'index';
     $('cloud-calibration-file-field').hidden = $('cloud-calibration-choice').value !== 'file';
     clearCloud();
+    renderCloudScope();
     if (state.error?.target === 'cloud-error') clearError();
   }
 
@@ -574,12 +609,16 @@
     const form = new FormData();
     state.reviewedBagFiles.forEach(file => form.append('recording', file, file.name));
     const mode = $('cloud-mode').value;
+    const wholeRun = mode === 'survey' && $('cloud-scope').value === 'whole';
     const settings = {
-      mode, start_s: $('cloud-time').valueAsNumber, duration_s: $('cloud-window').valueAsNumber,
-      min_intensity: $('cloud-intensity').valueAsNumber, sample_stride: $('cloud-stride').valueAsNumber
+      mode, whole_run: wholeRun,
+      min_intensity: $('cloud-intensity').valueAsNumber, sample_stride: $('cloud-stride').valueAsNumber,
     };
+    if (!wholeRun) {
+      settings.start_s = $('cloud-time').valueAsNumber;
+      if (mode === 'survey') settings.duration_s = $(pickBed ? 'bed-duration' : 'cloud-window').valueAsNumber;
+    }
     if (pickBed) {
-      settings.duration_s = $('bed-duration').valueAsNumber;
       settings.bed_picker = {near_m:$('bed-near').valueAsNumber, far_m:$('bed-far').valueAsNumber,
         continuity_m:$('bed-continuity').valueAsNumber, min_intensity:settings.min_intensity};
     }
@@ -616,6 +655,8 @@
       }
       state.cloud = cloud;
       renderCloud();
+      const result = $(pickBed ? 'bed-result' : 'cloud-result');
+      if (result.getBoundingClientRect().top >= window.innerHeight) result.scrollIntoView({block:'start'});
     } catch {
       showError(browserFetch ? 'browserEngineError' : 'networkError', {}, false, 'cloud-error');
     } finally {
@@ -641,7 +682,7 @@
     $('cloud-window-summary').hidden = !survey;
     if (survey) {
       const {start_s: start, duration_s: duration} = report.requested;
-      $('cloud-window-summary').textContent = t('cloudWindowSummary')
+      $('cloud-window-summary').textContent = t(report.full_recording ? 'cloudCurrentWhole' : 'cloudWindowSummary')
         .replace('{start}', fmt(start, 3)).replace('{end}', fmt(start + duration, 3));
       renderRosbagTrack();
     }
@@ -654,15 +695,21 @@
       ? `${t('cloudExperimentalNote')} ${note === 'cloudMetricNote' ? t('cloudElevationNote').replace('{angle}', fmt(report.calibration.assumed_elevation_deg, 2)) : t(note)}`
       : t(note);
     $('cloud-result').hidden = false;
-    $('cloud-export').hidden = !bundle;
+    $('cloud-export').hidden = !bundle && !state.cloud.whole_ply;
+    $('cloud-export').textContent = t(state.cloud.whole_ply ? 'cloudExportWhole' : 'cloudExport');
     $('cloud-plot').hidden = !report.point_count;
     if (!report.point_count) return;
     const keys = report.mode === 'index' ? ['rosbagSampleIndex','rosbagBeamIndex','cloudPlaneIndex']
       : report.mode === 'sonar' ? ['cloudCentreM','cloudAcrossM','cloudPlaneM'] : ['cloudEastM','cloudNorthM','cloudUpM'];
     const dimensions = ['x', 'y', 'z'];
-    const boat = survey ? report.pings.flatMap(ping => ping.boat_position_local_enu_m ? [ping.boat_position_local_enu_m] : []) : [];
+    const poses = survey ? report.pings.flatMap(ping => ping.boat_position_local_enu_m ? [ping.boat_position_local_enu_m] : []) : [];
+    const poseStride = report.full_recording ? Math.max(1, Math.ceil(poses.length / 160)) : 1;
+    const boat = poses.filter((_, index) => index % poseStride === 0);
     const boatAxes = dimensions.map((_, i) => boat.map(position => position[i]));
-    const bounds = dimensions.map((key, i) => [Math.min(...preview[key], ...boatAxes[i]), Math.max(...preview[key], ...boatAxes[i])]);
+    const bounds = dimensions.map((key, i) => {
+      const positions = poses.map(position => position[i]);
+      return [Math.min(...preview[key], ...positions), Math.max(...preview[key], ...positions)];
+    });
     const span = Math.max(0.1, ...bounds.map(([lo, hi]) => hi - lo));
     const widths = bounds.map(([lo, hi]) => Math.max(hi - lo + 0.1 * span, 0.18 * span));
     const axes = Object.fromEntries(dimensions.map((key, i) => {
@@ -677,7 +724,7 @@
     const ticks = [0, 2, 10, 50, 255];
     const camera = report.mode === 'index'
       ? {eye:{x:0.34,y:-0.16,z:1.24},up:{x:1,y:0,z:0},projection:{type:'orthographic'}}
-      : {eye:{x:1.25,y:-1.45,z:1.62}};
+      : {eye:report.full_recording ? {x:1.05,y:-1.25,z:1.35} : {x:1.25,y:-1.45,z:1.62}};
     const aspectratio = report.mode === 'index' ? {x:0.76,y:1.55,z:0.12}
       : {x:widths[0]/span,y:widths[1]/span,z:widths[2]/span};
     const traces = [{
@@ -691,7 +738,8 @@
     }];
     if (boat.length) traces.push({
       type:'scatter3d', mode:'markers', name:t('cloudBoatPositions'), x:boatAxes[0], y:boatAxes[1], z:boatAxes[2],
-      marker:{size:4.5,color:cloudTrackColor,symbol:'diamond'},
+      marker:{size:report.full_recording ? 2.5 : 4.5, color:cloudTrackColor, symbol:'diamond',
+        opacity:report.full_recording ? .65 : 1},
       hovertemplate:`${t('cloudBoatPositions')}<br>%{x:.3f}, %{y:.3f}, %{z:.3f} m<extra></extra>`
     });
     Plotly.react($('cloud-plot'), traces, {
@@ -701,8 +749,22 @@
     }, {responsive:true,displayModeBar:false});
   }
 
-  function exportCloud() {
+  async function exportCloud() {
     const {bundle, report} = state.cloud;
+    if (state.cloud.whole_ply) {
+      const path = '/api/rosrun/' + state.cloud.run_id + '/cloud';
+      if (!browserFetch) { location.href = path; return; }
+      $('cloud-export').disabled = true;
+      try {
+        const response = await apiFetch(path);
+        if (!response.ok) throw new Error('archive');
+        const url = URL.createObjectURL(await response.blob());
+        const link = el('a'); link.href = url; link.download = report.recording + '-whole-recording-ply.zip'; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch { showError('browserDownloadError', {}, false, 'cloud-error'); }
+      finally { $('cloud-export').disabled = false; }
+      return;
+    }
     if (!bundle) return;
     const data = Uint8Array.from(atob(bundle), char => char.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([data], {type:'application/zip'}));
@@ -717,9 +779,11 @@
   const pickIncluded = (frame, pick) => !state.excludedPings.has(frame.index) && !state.excludedPicks.has(pickKey(frame, pick));
 
   function invalidateBedReview() {
-    $('bed-reviewed').checked = false;
+    state.bedApproved = false;
+    state.preparedBed = null;
     if (!state.rosBed) return;
     state.rosBed = null;
+    state.sonarSupport = null;
     for (const [id, value] of Object.entries(state.preBedCoordinates)) $(id).value = value;
     state.preBedCoordinates = null;
     $('survey-nap-confirmed').checked = false;
@@ -737,16 +801,33 @@
     const count = review.frames.reduce((sum, frame) => sum + frame.picks.filter(pick => pickIncluded(frame, pick)).length, 0);
     const origin = state.cloud.report.gnss_origin;
     const napSupplied = Boolean($('bed-nap').value || $('bed-control').value.trim());
-    const ready = count > 0 && $('bed-reviewed').checked;
+    const hasPicks = (state.cloud.bed_index?.candidates ?? count) > 0;
     $('bed-counts').textContent = t('bedCounts').replace('{kept}', fmt(count, 0))
       .replace('{total}', fmt(review.candidates, 0)).replace('{rejected}', fmt(review.rejected_echoes, 0));
     $('bed-coordinate-note').textContent = t(!origin ? 'bedNoAnchor' : napSupplied ? 'bedNAPCoordinates' : 'bedLocalCoordinates');
-    $('bed-use').disabled = !ready || !origin;
-    $('bed-export').disabled = $('bed-report').disabled = !ready;
+    $('bed-use').hidden = !origin;
+    $('bed-use').disabled = !hasPicks || Boolean(state.rosBed);
+    $('bed-use').textContent = t(state.rosBed ? 'bedAccepted' : 'bedUse');
+    $('bed-confirm-export').hidden = Boolean(origin) || state.bedApproved;
+    $('bed-confirm-export').disabled = !hasPicks;
+    $('bed-downloads').hidden = !state.bedApproved;
   }
 
   function renderBedReview() {
     const review = state.cloud.bed_review;
+    const index = state.cloud.bed_index;
+    $('bed-page-field').hidden = !index;
+    $('bed-spacing-field').hidden = !index;
+    if (index) {
+      $('bed-page').replaceChildren(...index.pages.map((item, i) => {
+        const option = el('option', `${fmt(item.start_s,1)}–${fmt(item.end_s,1)} s`);
+        option.value = i;
+        return option;
+      }));
+      $('bed-page').value = state.cloud.page ?? 0;
+      $('bed-page-note').textContent = t('bedWholeCounts').replace('{total}',fmt(index.candidates,0))
+        .replace('{pings}',fmt(state.cloud.report.accepted_pings,0));
+    }
     const last = $('bed-ping').value;
     const ping = Math.min(Number(last), review.frames.length - 1);
     $('bed-ping').replaceChildren(...review.frames.map((frame, i) => {
@@ -763,6 +844,24 @@
       renderBedPing();
     }
     updateBedActions();
+  }
+
+  async function loadBedPage() {
+    if (state.busy || !state.cloud.run_id) return;
+    const page = Number($('bed-page').value);
+    const cloud = state.cloud;
+    $('bed-page').disabled = true;
+    try {
+      const response = await apiFetch('/api/rosrun/' + cloud.run_id + '/page/' + page);
+      if (!response.ok) throw new Error('page');
+      const review = await response.json();
+      if (state.cloud !== cloud) return;
+      cloud.bed_review = review;
+      cloud.page = page;
+      $('bed-ping').value = '';
+      renderBedReview();
+    } catch { showError('browserDownloadError', {}, false, 'bed-error'); }
+    finally { $('bed-page').disabled = false; }
   }
 
   function renderBedPing() {
@@ -836,8 +935,8 @@
     updateBedActions();
   }
 
-  function reviewedBedData() {
-    if (state.busy || !$('bed-reviewed').checked) return null;
+  async function reviewedBedData() {
+    if (state.busy || !state.bedApproved) return null;
     clearError();
     const {report, bed_review: review} = state.cloud;
     const origin = report.gnss_origin;
@@ -848,26 +947,55 @@
       return null;
     }
     const points = [];
-    review.frames.forEach(frame => frame.picks.forEach((pick, i) => {
+    const index = state.cloud.bed_index;
+    if (!index) review.frames.forEach(frame => frame.picks.forEach((pick, i) => {
       if (!pickIncluded(frame, pick)) return;
       const xy = origin ? frame.rd_xy[i] : pick.slice(3, 5);
       points.push([...xy, pick[5] + (nap ?? 0), frame.index, pick[0], frame.elapsed_s, pick[1], pick[2]]);
     }));
     const stem = report.recording + '-reviewed-bed';
     const header = 'x,y,z,sonar_ping,sonar_beam,sonar_elapsed_s,sample_index,range_m';
-    const file = new File([[header,...points.map(point => point.join(','))].join('\n') + '\n'], stem + '.csv', {type:'text/csv'});
+    let prepared = null;
+    if (index) {
+      if (!state.preparedBed) {
+        const form = new FormData();
+        form.append('selection', JSON.stringify({excluded_pings:[...state.excludedPings],
+          excluded_picks:[...state.excludedPicks].map(key => key.split(':').map(Number)),
+          spacing_m:$('bed-spacing').valueAsNumber, max_edge_m:Number($('max-edge').value), nap_offset_m:nap}));
+        setBusy(true);
+        $('bed-progress').hidden = false;
+        $('bed-progress').textContent = t('bedWholePrepare');
+        $('processing-overlay').querySelector('strong').textContent = t('bedWholePrepare');
+        try {
+          const response = await apiFetch('/api/rosrun/' + state.cloud.run_id + '/bed', {method:'POST', body:form});
+          const data = await response.json();
+          if (!response.ok) { showError(data.error?.code || 'processing_failed', {}, true, 'bed-error'); return null; }
+          state.preparedBed = data;
+        } catch { showError('browserEngineError', {}, false, 'bed-error'); return null; }
+        finally {
+          $('bed-progress').hidden = true;
+          setBusy(false);
+        }
+      }
+      prepared = state.preparedBed;
+    }
+    const file = new File([prepared?.csv ?? [header,...points.map(point => point.join(','))].join('\n') + '\n'], stem + '.csv', {type:'text/csv'});
+    const support = prepared?.coverage ? new File([prepared.coverage], 'observed-swath.geojson', {type:'application/geo+json'}) : null;
+    const pointCount = prepared?.point_count ?? points.length;
     const provenance = {recording:report.recording, reviewed:true, origin,
       calibration:report.calibration, picker:report.requested.bed_picker, nap_offset_m:nap, nap_control:control,
-      window_s:[report.requested.start_s, report.requested.duration_s], operator_excluded:review.candidates-points.length};
-    return {file, points, provenance, report, stem, datum:nap === null ? 'ROS bag local up' : 'NAP'};
+      window_s:[report.requested.start_s, report.requested.duration_s], operator_excluded:index ? index.candidates-prepared.kept : review.candidates-pointCount,
+      whole_recording:Boolean(index), analysis_spacing_m:prepared?.spacing_m ?? null};
+    return {file, support, pointCount, provenance, report, stem, datum:nap === null ? 'ROS bag local up' : 'NAP'};
   }
 
-  function downloadBed(format) {
-    const data = reviewedBedData();
+  async function downloadBed(format) {
+    const data = await reviewedBedData();
     if (!data) return;
-    const {file, points, provenance, report, stem, datum} = data;
+    const {file, pointCount, provenance, report, stem, datum} = data;
     const blob = format === 'csv' ? file : new Blob([JSON.stringify({kind:'reviewed_ros_bed', experimental:true,
-      coordinate_system:provenance.origin ? 'EPSG:28992' : report.frame, vertical_datum:datum, accepted_points:points.length,
+      coordinate_system:provenance.origin ? 'EPSG:28992' : report.frame, vertical_datum:datum, accepted_points:pointCount,
+      whole_run_page_index:state.cloud.bed_index ?? null,
       excluded_pings:[...state.excludedPings], excluded_picks:[...state.excludedPicks], recording_report:report,
       ping_review:state.cloud.bed_review.frames.map(frame => ({ping:frame.index, elapsed_s:frame.elapsed_s,
         unpicked:frame.unpicked, operator_excluded:frame.picks.filter(pick => !pickIncluded(frame,pick)).map(pick => ({
@@ -878,10 +1006,14 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function useReviewedBed() {
-    const data = reviewedBedData();
-    if (!data?.provenance.origin) return;
-    if (data.points.length < 3) return showError('too_few_points', {}, true, 'bed-error');
+  async function useReviewedBed() {
+    state.bedApproved = true;
+    const data = await reviewedBedData();
+    if (!data?.provenance.origin) {
+      state.bedApproved = false;
+      return;
+    }
+    if (data.pointCount < 3) return showError('too_few_points', {}, true, 'bed-error');
     if (!state.rosBed) state.preBedCoordinates = Object.fromEntries(['crs','vertical-datum','z-convention'].map(id => [id, $(id).value]));
     $('crs').value = 'EPSG:28992';
     $('vertical-datum').value = data.datum;
@@ -891,10 +1023,11 @@
     $('reference-mode').value = 'constant';
     $('reference-elevation').value = '';
     $('reference-note').value = '';
-    setFile('survey', data.file, data.provenance);
+    setFile('survey', data.file, data.provenance, data.support);
     $('survey-nap-confirmed').checked = data.datum === 'NAP';
     $('run-analysis').disabled = false;
-    $('reference-mode').focus();
+    updateBedActions();
+    $('reference-elevation').focus();
   }
 
   function appendSurveyPreprocessing(form, errorTarget) {
@@ -1078,7 +1211,6 @@
     const track = profile?.coverage === 'track';
     if (!state.demo && !state.files.survey) return showError('surveyRequired');
     if (config.reference_mode === 'file' && !state.files.reference) return showError('referenceRequired');
-    if (!config.reference_note) { $('reference-note').focus(); return showError('noteRequired'); }
     if (!config.crs) return showError('invalid_crs', {}, true);
     if (!config.vertical_datum) return showError('missing_vertical_datum', {}, true);
     if ((!track && ['cell_size','max_edge','filter_k','filter_floor','neighbors'].some(k => !Number.isFinite(config[k]) || config[k] <= 0)) || (config.reference_mode === 'constant' && (!$('reference-elevation').value.trim() || !Number.isFinite(config.reference_elevation)))) return showError('invalidNumber');
@@ -1090,10 +1222,18 @@
       if (!preprocess && !profile.survey_nap_confirmed) return showError('profile_heights_required', {}, true);
       if (track && preprocess) profile.survey_nap_confirmed = false;
     }
+    if (!track && state.rosBed?.whole_recording && !state.preparedBed) {
+      const updated = await reviewedBedData();
+      if (!updated) return;
+      state.files.survey = updated.file;
+      state.sonarSupport = updated.support;
+      config.ros_bed = state.rosBed = updated.provenance;
+    }
     const form = new FormData();
     if (state.demo) form.append('demo', 'true'); else form.append('survey', state.files.survey);
     if (config.reference_mode === 'file') form.append('reference', state.files.reference);
     if (!track && state.files.boundary) form.append('boundary', state.files.boundary);
+    if (!track && state.sonarSupport) form.append('sonar_support', state.sonarSupport);
     if (!appendSurveyPreprocessing(form)) return;
     if (preprocess && !track && !config.survey_nap_confirmed) return showError('preprocess_volume_heights', {}, true);
     form.append('config', JSON.stringify(config));
@@ -1115,7 +1255,8 @@
       state.view = 'difference';
       state.profileView = '3d';
       renderResults();
-      if (data.profile && $('profile-result').getBoundingClientRect().top >= window.innerHeight) $('profile-result').scrollIntoView();
+      const output = $(data.profile ? 'profile-result' : 'analysis-chart-card');
+      if (output.getBoundingClientRect().top >= window.innerHeight) output.scrollIntoView({block:'start'});
     } catch { showError(browserFetch ? 'browserEngineError' : 'networkError'); }
     finally { setBusy(false); }
   }
@@ -1268,7 +1409,8 @@
     $('result-interpretation').textContent = t(s.source_kind === 'reviewed_ros_bed' ? 'bedScenario' : s.reference_type + 'Result');
     $('result-reference-note').textContent = state.resultNoteAuto
       ? demoNote({reference_elevation: r.provenance.configuration.reference_elevation, vertical_datum: s.vertical_datum})
-      : s.reference_note;
+      : s.reference_note || '';
+    $('result-reference-note').parentElement.hidden = !$('result-reference-note').textContent;
     $('chart-crs').textContent = `${s.crs} · ${s.vertical_datum} · m`;
     $('chart-summary').textContent = `${fmt(s.valid_cells, 0)} / ${fmt(s.grid_cells, 0)} ${t('validCells').toLowerCase()}`;
     const quality = [
@@ -1497,11 +1639,14 @@
   $('rosbag-controls').hidden = !browserFetch && !['127.0.0.1','localhost','[::1]'].includes(location.hostname);
   for (const id of ['rosbag-folder', 'rosbag-files']) {
     $(id).addEventListener('change', event => {
-      clearError();
-      state.rosbagFiles = Array.from(event.target.files).filter(file =>
+      const files = Array.from(event.target.files).filter(file =>
         id === 'rosbag-files' || file.name === 'metadata.yaml' || file.name.endsWith('.db3'));
-      $(id === 'rosbag-folder' ? 'rosbag-files' : 'rosbag-folder').value = '';
+      if (!files.length) return;
+      clearError();
+      clearRosbag();
+      state.rosbagFiles = files;
       renderRosbagSelection();
+      inspectRosbag();
     });
   }
   $('rosbag-inspect').addEventListener('click', inspectRosbag);
@@ -1510,13 +1655,19 @@
     renderRosbagFrame();
   });
   $('rosbag-export').addEventListener('click', exportRosbagReview);
-  $('rosbag-upload-bed').addEventListener('click', () => $('survey-file').click());
+  $('recording-details').addEventListener('toggle', () => {
+    if (!$('recording-details').open || !state.rosbag) return;
+    renderRosbagTrack();
+    renderRosbagFrame();
+    for (const id of ['rosbag-track', 'rosbag-image']) if ($(id).data) Plotly.Plots.resize($(id));
+  });
   $('cloud-fields').addEventListener('change', updateCloudControls);
   $('cloud-use-frame').addEventListener('click', setCloudTime);
   $('cloud-build').addEventListener('click', () => inspectCloud());
   $('bed-pick').addEventListener('click', () => inspectCloud(true));
   $('cloud-export').addEventListener('click', exportCloud);
   $('bed-ping').addEventListener('change', renderBedPing);
+  $('bed-page').addEventListener('change', loadBedPage);
   $('bed-beam').addEventListener('change', () => {
     const frame = state.cloud.bed_review.frames[Number($('bed-ping').value)];
     $('bed-toggle-beam').textContent = t(state.excludedPicks.has(`${frame.index}:${$('bed-beam').value}`) ? 'bedRestoreBeam' : 'bedExcludeBeam');
@@ -1528,10 +1679,12 @@
     if (!state.excludedPings.delete(id)) state.excludedPings.add(id);
     invalidateBedReview(); renderBedPing(); updateBedActions();
   });
-  for (const id of ['bed-nap','bed-control']) $(id).addEventListener('input', () => { invalidateBedReview(); updateBedActions(); });
-  $('bed-reviewed').addEventListener('change', () => {
-    if (!$('bed-reviewed').checked) invalidateBedReview();
+  for (const id of ['bed-nap','bed-control','bed-spacing']) $(id).addEventListener('input', () => { invalidateBedReview(); updateBedActions(); });
+  $('bed-confirm-export').addEventListener('click', () => {
+    state.bedApproved = true;
+    $('bed-downloads').open = true;
     updateBedActions();
+    $('bed-export').focus();
   });
   $('bed-use').addEventListener('click', useReviewedBed);
   $('bed-export').addEventListener('click', () => downloadBed('csv'));
@@ -1555,6 +1708,8 @@
   $('analysis-form').addEventListener('submit',runAnalysis);
   $('setup-fields').addEventListener('input', event => {
     if (event.target.type === 'file') return;
+    if (event.target.id === 'max-edge' && state.cloud?.bed_index) state.preparedBed = null;
+    if (event.target.id === 'reference-mode' && $('reference-mode').value !== 'file') $('reference-type').value = 'design';
     if (['crs','vertical-datum','z-convention','survey-preprocess'].includes(event.target.id)) {
       $('survey-nap-confirmed').checked = false;
       clearPreview();

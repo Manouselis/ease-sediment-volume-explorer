@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#123c4b">
   <title>EASE · Sediment volume explorer</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23123c4b'/%3E%3Cpath d='M10 25Q21 14 32 25T54 25M10 37Q21 26 32 37T54 37M10 49Q21 38 32 49T54 49' fill='none' stroke='%2382cfbb' stroke-width='4'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=survey-preprocess-1">
+  <link rel="stylesheet" href="/static/styles.css?v=whole-recording-1">
   <script defer src="/static/plotly.min.js"></script>
-  <script defer src="/static/i18n.js?v=survey-preprocess-1"></script>
-  <script defer src="/static/app.js?v=survey-preprocess-1"></script>
+  <script defer src="/static/i18n.js?v=whole-recording-1"></script>
+  <script defer src="/static/app.js?v=whole-recording-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -31,7 +31,11 @@
               <div class="dropzone" id="survey-drop"><input type="file" id="survey-file" accept=".csv,.txt,.xyz,.tif,.tiff,.zip" class="file-input" data-i18n-aria="surveyUpload"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5"/></svg><strong data-i18n="surveyUpload"></strong><span data-i18n="browse"></span></div>
               <div class="file-selection" id="survey-selection" hidden><span id="survey-name"></span><button type="button" data-remove="survey" data-i18n="remove"></button></div>
               <p class="preview-height-note" id="bed-survey-note" data-i18n="bedScenario" hidden></p>
-              <p class="field-hint" data-i18n="supported"></p>
+              <p class="field-hint" id="survey-format-hint" data-i18n="supported"></p>
+              <details id="survey-options" class="advanced-settings">
+                <summary data-i18n="surveyOptions"></summary>
+                <div class="advanced-content">
+                  <p class="field-hint" id="survey-coordinate-summary"></p>
               <div class="field"><label for="crs" data-i18n="crs"></label><input id="crs" name="crs" value="EPSG:28992" spellcheck="false" required><p class="field-hint" data-i18n="crsHint"></p></div>
               <div class="field"><label for="vertical-datum" data-i18n="datum"></label><input id="vertical-datum" name="vertical_datum" value="NAP" data-i18n-placeholder="datumPlaceholder" required><p class="field-hint" data-i18n="datumHint"></p></div>
               <div class="field"><label for="z-convention" data-i18n="zConvention"></label><select id="z-convention"><option value="elevation" data-i18n="elevation"></option><option value="depth" data-i18n="depth"></option></select><p class="field-hint" data-i18n="zHint"></p></div>
@@ -40,35 +44,35 @@
                 <label for="survey-sounding" data-i18n="profileSounding"></label><input id="survey-sounding" type="file">
                 <p class="field-hint" data-i18n="profileSoundingHint"></p>
               </div>
-              <label class="profile-check" id="survey-nap-label" hidden><input id="survey-nap-confirmed" type="checkbox"><span data-i18n="profileNAPConfirmed"></span></label>
-              <button type="button" id="inspect-survey" class="button button-demo inspect-button" data-i18n="inspectSurvey"></button><p class="field-hint" data-i18n="inspectHint"></p>
+                </div>
+              </details>
+              <button type="button" id="inspect-survey" class="button button-demo inspect-button" data-i18n="inspectSurvey"></button>
               <div id="inspect-error" class="form-error" role="alert" hidden></div>
               <details id="rosbag-controls" class="advanced-settings" hidden open>
-                <summary data-i18n="rosbagTitle"></summary>
-                <div class="advanced-content">
-                  <p class="field-hint" data-i18n="rosbagInputHint"></p>
-                  <div class="field">
-                    <label for="rosbag-folder" data-i18n="rosbagFolder"></label>
-                    <input type="file" id="rosbag-folder" webkitdirectory multiple>
-                  </div>
-                  <div class="field">
-                    <label for="rosbag-files" data-i18n="rosbagFiles"></label>
-                    <input type="file" id="rosbag-files" accept=".db3,.yaml" multiple>
-                  </div>
-                  <p id="rosbag-selection" class="field-hint" role="status"></p>
-                  <button type="button" class="button button-demo" id="rosbag-inspect" data-i18n="rosbagInspect"></button>
-                  <div id="rosbag-error" class="form-error" role="alert" hidden></div>
+                <summary data-i18n="rosbagUploadTitle"></summary>
+                <div class="rosbag-actions bag-pickers">
+                  <label class="button button-demo bag-picker">
+                    <input type="file" id="rosbag-folder" class="file-input" webkitdirectory multiple data-i18n-aria="rosbagFolder">
+                    <span data-i18n="rosbagFolder"></span>
+                  </label>
+                  <label class="button button-demo bag-picker">
+                    <input type="file" id="rosbag-files" class="file-input" accept=".db3,.yaml" multiple data-i18n-aria="rosbagFiles">
+                    <span data-i18n="rosbagFiles"></span>
+                  </label>
                 </div>
+                <p id="rosbag-selection" class="field-hint" role="status"></p>
+                <button type="button" class="button button-demo" id="rosbag-inspect" data-i18n="retry" hidden></button>
+                <div id="rosbag-error" class="form-error" role="alert" hidden></div>
               </details>
             </section>
             <section class="form-section" id="reference-settings"><h3><span class="step-number">02</span><span data-i18n="stepReference"></span></h3>
-              <div class="field"><label for="reference-type" data-i18n="refType"></label><select id="reference-type"><option value="design" data-i18n="design"></option><option value="previous" data-i18n="previous"></option><option value="underside" data-i18n="underside"></option></select><p class="field-hint ref-interpretation" id="reference-type-hint"></p></div>
               <div class="field"><label for="reference-mode" data-i18n="refMode"></label><select id="reference-mode"><option value="profile" data-i18n="profileMode" selected></option><option value="constant" data-i18n="constant"></option><option value="file" data-i18n="file"></option></select><p class="field-hint" id="reference-required-hint" hidden data-i18n="referenceRequiresFile"></p></div>
-              <div id="constant-fields" hidden><div class="field"><label for="reference-elevation" data-i18n="refElevation"></label><div class="unit-input"><input id="reference-elevation" type="number" value="-6.5" step="0.1"><span>m</span></div><p class="field-hint" data-i18n="refElevationHint"></p></div></div>
+              <div id="constant-fields" hidden><div class="field"><label for="reference-elevation" data-i18n="refElevation"></label><div class="unit-input"><input id="reference-elevation" type="number" step="any"><span>m</span></div><p class="field-hint" data-i18n="refElevationHint"></p></div></div>
               <div id="reference-file-fields" hidden>
                 <div class="dropzone compact" id="reference-drop"><input type="file" id="reference-file" accept=".csv,.txt,.xyz,.tif,.tiff,.zip" class="file-input" data-i18n-aria="refUpload"><strong data-i18n="refUpload"></strong><span data-i18n="browse"></span></div>
                 <div class="file-selection" id="reference-selection" hidden><span id="reference-name"></span><button type="button" data-remove="reference" data-i18n="remove"></button></div><p class="field-hint" data-i18n="refSupported"></p>
-                <div class="reference-metadata"><h4 data-i18n="refMetadata"></h4><p class="field-hint" data-i18n="sameMetadata"></p><div class="field"><label for="reference-crs" data-i18n="crs"></label><input id="reference-crs" value="EPSG:28992" spellcheck="false"></div><div class="field"><label for="reference-datum" data-i18n="datum"></label><input id="reference-datum" value="NAP"></div><div class="field"><label for="reference-z-convention" data-i18n="zConvention"></label><select id="reference-z-convention"><option value="elevation" data-i18n="elevation"></option><option value="depth" data-i18n="depth"></option></select></div></div>
+              <div class="field"><label for="reference-type" data-i18n="refType"></label><select id="reference-type"><option value="design" data-i18n="design"></option><option value="previous" data-i18n="previous"></option><option value="underside" data-i18n="underside"></option></select><p class="field-hint ref-interpretation" id="reference-type-hint"></p></div>
+                <details class="advanced-settings reference-metadata" id="reference-metadata"><summary data-i18n="refMetadata"></summary><p class="field-hint" data-i18n="sameMetadata"></p><div class="field"><label for="reference-crs" data-i18n="crs"></label><input id="reference-crs" value="EPSG:28992" spellcheck="false"></div><div class="field"><label for="reference-datum" data-i18n="datum"></label><input id="reference-datum" value="NAP"></div><div class="field"><label for="reference-z-convention" data-i18n="zConvention"></label><select id="reference-z-convention"><option value="elevation" data-i18n="elevation"></option><option value="depth" data-i18n="depth"></option></select></div></details>
               </div>
               <div id="profile-fields" hidden>
                 <p class="field-hint" data-i18n="profileHint"></p>
@@ -87,11 +91,16 @@
                   </div>
                 </div>
               </div>
-              <div class="field"><label for="reference-note" data-i18n="referenceNote"></label><textarea id="reference-note" rows="3" maxlength="1000" data-i18n-placeholder="referenceNotePlaceholder" required></textarea><p class="field-hint" id="reference-note-hint" data-i18n="referenceNoteHint"></p></div>
+              <label class="profile-check" id="survey-nap-label" hidden><input id="survey-nap-confirmed" type="checkbox"><span data-i18n="profileNAPConfirmed"></span></label>
+              <details class="advanced-settings">
+                <summary data-i18n="referenceNote"></summary>
+                <div class="field"><textarea id="reference-note" rows="2" maxlength="1000" data-i18n-aria="referenceNote" data-i18n-placeholder="referenceNotePlaceholder"></textarea><p class="field-hint" id="reference-note-hint" data-i18n="referenceNoteHint"></p></div>
+              </details>
+
             </section>
-            <fieldset class="fieldset-reset form-section" id="volume-settings"><h3><span class="step-number">03</span><span data-i18n="stepSettings"></span></h3>
+            <fieldset class="fieldset-reset form-section" id="volume-settings">
               <p class="field-hint" id="track-processing-note" data-i18n="trackProcessingNote" hidden></p>
-              <div id="volume-controls">
+              <details class="advanced-settings processing-settings" id="volume-controls"><summary data-i18n="stepSettings"></summary><div class="advanced-content">
               <div class="field"><label for="surface-method" data-i18n="surfaceMethod"></label><select id="surface-method"><option value="tin" data-i18n="tinMethod"></option><option value="kriging" data-i18n="krigingMethod"></option></select><p class="field-hint" data-i18n="surfaceHint"></p></div>
               <div id="kriging-fields" hidden>
                 <div class="field"><label for="kriging-model" data-i18n="variogramModel"></label><select id="kriging-model"><option value="spherical" data-i18n="spherical"></option><option value="exponential" data-i18n="exponential"></option><option value="gaussian" data-i18n="gaussian"></option></select></div>
@@ -111,7 +120,7 @@
               <div class="field-row"><div class="field"><label for="cell-size" data-i18n="cellSize"></label><div class="unit-input"><input id="cell-size" type="number" value="1" min="0.05" max="1000" step="0.1"><span>m</span></div></div><div class="field"><label for="max-edge" data-i18n="maxEdge"></label><div class="unit-input"><input id="max-edge" type="number" value="3" min="0.05" max="10000" step="1"><span>m</span></div></div></div><p class="field-hint" data-i18n="gridHint"></p>
               <div class="field"><label for="filter-mode" data-i18n="filter"></label><select id="filter-mode"><option value="off" data-i18n="filterOff"></option><option value="flag" data-i18n="filterFlag" selected></option><option value="exclude" data-i18n="filterExclude"></option></select><p class="field-hint" data-i18n="filterHint"></p></div>
               <details class="advanced-settings"><summary data-i18n="advanced"></summary><div class="advanced-content"><div class="field-row"><div class="field"><label for="filter-k" data-i18n="filterK"></label><input id="filter-k" type="number" min="2" max="20" step="0.5" value="4.5"></div><div class="field"><label for="filter-floor" data-i18n="filterFloor"></label><div class="unit-input"><input id="filter-floor" type="number" min="0.001" max="100" step="0.05" value="0.25"><span>m</span></div></div></div><div class="field"><label for="neighbors" data-i18n="neighbors"></label><input id="neighbors" type="number" min="6" max="64" step="1" value="16"></div><div class="field"><label for="sigma-current" data-i18n="sigmaCurrent"></label><input id="sigma-current" type="number" min="0" max="100" step="0.01" data-i18n-placeholder="optional"></div><div class="field"><label for="sigma-reference" data-i18n="sigmaReference"></label><input id="sigma-reference" type="number" min="0" max="100" step="0.01" data-i18n-placeholder="optional"></div><p class="field-hint" data-i18n="uncertaintyHint"></p><div class="field"><label for="boundary-file" data-i18n="boundary"></label><div class="boundary-input"><input type="file" id="boundary-file" accept=".geojson,.json" class="file-input"><span id="boundary-name" data-i18n="boundaryUpload"></span></div><button id="remove-boundary" class="text-button" type="button" data-i18n="remove" hidden></button><p class="field-hint" data-i18n="boundaryHint"></p></div></div></details>
-              </div>
+              </div></details>
             </fieldset>
           </fieldset>
           <div class="run-block" id="calculation-controls"><div id="form-error" class="form-error" role="alert" hidden></div><button type="submit" class="button button-primary" id="run-analysis"><span id="run-icon" aria-hidden="true">↗</span><span id="run-label" data-i18n="run"></span></button><p id="run-privacy" class="field-hint" data-i18n="runHint"></p></div>
@@ -123,24 +132,17 @@
         <div id="stale-note" class="stale-note" role="status" hidden data-i18n="stale"></div>
         <section id="rosbag-review" class="detail-card survey-preview" hidden>
           <div class="detail-heading"><h3 data-i18n="rosbagTitle"></h3><p id="rosbag-name"></p></div>
-          <dl id="rosbag-stats" class="quality-grid"></dl>
-          <p class="preview-height-note" data-i18n="rosbagNoVolume"></p>
-          <div class="rosbag-plots">
-          <div class="detail-heading" id="rosbag-track-panel" hidden>
-            <h4 data-i18n="rosbagTrack"></h4><p data-i18n="rosbagTrackHint"></p>
-            <div class="rosbag-plot" id="rosbag-track" role="img" data-i18n-aria="rosbagTrack"></div>
-          </div>
-          <div class="detail-heading" id="rosbag-frame-panel" hidden>
-            <div class="field"><label for="rosbag-frame" data-i18n="rosbagFrame"></label><select id="rosbag-frame"></select></div>
-            <div class="rosbag-plot" id="rosbag-image" role="img" data-i18n-aria="rosbagFrame"></div>
-            <p data-i18n="rosbagImageHint"></p>
-          </div>
-          </div>
           <details class="detail-heading cloud-controls" id="cloud-controls" open>
             <summary data-i18n="cloudTitle"></summary>
-            <p class="field-hint" data-i18n="cloudIntro"></p>
             <fieldset id="cloud-fields" class="fieldset-reset">
-              <div class="cloud-grid">
+              <div class="rosbag-actions cloud-actions">
+                <button type="button" class="button button-primary" id="bed-pick" data-i18n="bedPick"></button>
+                <button type="button" class="button button-demo" id="cloud-build" data-i18n="cloudBuild"></button>
+              </div>
+              <p class="field-hint" id="cloud-scope-summary" role="status"></p>
+              <details class="advanced-settings" id="cloud-options">
+                <summary data-i18n="cloudOptions"></summary>
+                <div class="cloud-grid">
                 <div class="field">
                   <label for="cloud-mode" data-i18n="cloudCoordinates"></label>
                   <select id="cloud-mode">
@@ -149,7 +151,11 @@
                     <option value="survey" data-i18n="cloudSurvey" selected></option>
                   </select>
                 </div>
-                <div class="field">
+                <div class="field" id="cloud-scope-field">
+                  <label for="cloud-scope" data-i18n="cloudScope"></label>
+                  <select id="cloud-scope"><option value="window" data-i18n="cloudScopeWindow"></option><option value="whole" data-i18n="cloudScopeWhole" selected></option></select>
+                </div>
+                <div class="field" id="cloud-time-field">
                   <label for="cloud-time" data-i18n="cloudStart"></label>
                   <input id="cloud-time" type="number" min="0" step="0.001" value="0">
                 </div>
@@ -182,7 +188,6 @@
                 </div>
               </details>
               <div class="rosbag-actions">
-                <button type="button" class="button button-demo" id="cloud-build" data-i18n="cloudBuild"></button>
                 <button type="button" class="button button-demo" id="cloud-use-frame" data-i18n="cloudUseFrame"></button>
               </div>
               <details id="bed-settings" class="advanced-settings" hidden>
@@ -190,13 +195,13 @@
                 <div class="advanced-content">
                   <p class="field-hint" data-i18n="bedPickerHint"></p>
                   <div class="area-fields">
-                    <div class="field"><label for="bed-duration" data-i18n="cloudWindow"></label><input id="bed-duration" type="number" min="0.01" max="30" step="any" value="6"></div>
+                    <div class="field" id="bed-duration-field"><label for="bed-duration" data-i18n="cloudWindow"></label><input id="bed-duration" type="number" min="0.01" max="30" step="any" value="6"></div>
                     <div class="field"><label for="bed-near" data-i18n="bedNear"></label><input id="bed-near" type="number" min="0" step="any" value="0.08"></div>
                     <div class="field"><label for="bed-far" data-i18n="bedFar"></label><input id="bed-far" type="number" min="0.01" step="any" value="0.60"></div>
                     <div class="field"><label for="bed-continuity" data-i18n="bedContinuity"></label><input id="bed-continuity" type="number" min="0.01" max="2" step="any" value="0.08"></div>
                   </div>
-                  <button type="button" class="button button-demo" id="bed-pick" data-i18n="bedPick"></button>
                 </div>
+              </details>
               </details>
             </fieldset>
             <div id="cloud-error" class="form-error" role="alert" hidden></div>
@@ -214,18 +219,18 @@
               <h4 data-i18n="bedReview"></h4>
               <p class="preview-height-note" data-i18n="bedScenario"></p>
               <p class="field-hint" id="bed-counts" role="status"></p>
+              <div class="field" id="bed-page-field" hidden><label for="bed-page" data-i18n="bedPage"></label><select id="bed-page"></select><p class="field-hint" id="bed-page-note"></p></div>
               <div class="field"><label for="bed-ping" data-i18n="bedPing"></label><select id="bed-ping"></select></div>
               <div class="rosbag-plots">
                 <div class="rosbag-plot" id="bed-overlay" role="img" data-i18n-aria="bedOverlay"></div>
                 <div class="rosbag-plot" id="bed-review-plot" role="img" data-i18n-aria="bedReview"></div>
               </div>
-              <div class="rosbag-actions">
+              <details class="advanced-settings"><summary data-i18n="bedEdit"></summary><div class="rosbag-actions">
                 <button type="button" class="button button-demo" id="bed-toggle-ping"></button>
                 <div class="field"><label for="bed-beam" data-i18n="rosbagBeamIndex"></label><select id="bed-beam"></select></div>
                 <button type="button" class="button button-demo" id="bed-toggle-beam"></button>
-              </div>
+              </div></details>
               <fieldset class="fieldset-reset" id="bed-export-fields">
-                <label class="profile-check"><input id="bed-reviewed" type="checkbox"><span data-i18n="bedReviewed"></span></label>
                 <details class="advanced-settings">
                   <summary data-i18n="bedHeightTie"></summary>
                   <div class="advanced-content">
@@ -235,19 +240,42 @@
                   </div>
                 </details>
                 <p class="field-hint" id="bed-coordinate-note"></p>
+                <details class="advanced-settings" id="bed-spacing-field" hidden><summary data-i18n="bedSpacing"></summary><div class="field"><label for="bed-spacing" data-i18n="bedSpacing"></label><input id="bed-spacing" type="number" min="0.01" max="5" step="any" value="0.05"></div></details>
                 <div id="bed-error" class="form-error" role="alert" hidden></div>
-                <div class="rosbag-actions">
-                  <button type="button" class="button button-demo" id="bed-use" data-i18n="bedUse"></button>
+                <p id="bed-progress" class="field-hint" role="status" hidden></p>
+                <p class="field-hint" data-i18n="bedAcceptHint"></p>
+                <div class="rosbag-actions bed-next-actions">
+                  <button type="button" class="button button-primary" id="bed-use" data-i18n="bedUse"></button>
+                  <button type="button" class="button button-demo" id="bed-confirm-export" data-i18n="bedConfirmExport" hidden></button>
+                </div>
+                <details id="bed-downloads" class="advanced-settings" hidden>
+                  <summary data-i18n="bedDownloads"></summary>
+                  <div class="rosbag-actions">
                   <button type="button" class="button button-demo" id="bed-export" data-i18n="bedExport"></button>
                   <button type="button" class="button button-demo" id="bed-report" data-i18n="bedReport"></button>
-                </div>
+                  </div>
+                </details>
               </fieldset>
             </section>
           </details>
-          <div class="detail-heading rosbag-actions">
-            <button type="button" class="button button-demo" id="rosbag-export" data-i18n="rosbagDownload"></button>
-            <button type="button" class="button button-demo" id="rosbag-upload-bed" data-i18n="rosbagUploadBed"></button>
+          <details class="detail-heading advanced-settings" id="recording-details">
+            <summary data-i18n="recordingDetails"></summary>
+          <dl id="rosbag-stats" class="quality-grid"></dl>
+          <div class="rosbag-plots">
+          <div class="detail-heading" id="rosbag-track-panel" hidden>
+            <h4 data-i18n="rosbagTrack"></h4><p data-i18n="rosbagTrackHint"></p>
+            <div class="rosbag-plot" id="rosbag-track" role="img" data-i18n-aria="rosbagTrack"></div>
           </div>
+          <div class="detail-heading" id="rosbag-frame-panel" hidden>
+            <div class="field"><label for="rosbag-frame" data-i18n="rosbagFrame"></label><select id="rosbag-frame"></select></div>
+            <div class="rosbag-plot" id="rosbag-image" role="img" data-i18n-aria="rosbagFrame"></div>
+            <p data-i18n="rosbagImageHint"></p>
+          </div>
+          </div>
+            <div class="rosbag-actions">
+              <button type="button" class="button button-demo" id="rosbag-export" data-i18n="rosbagDownload"></button>
+            </div>
+          </details>
         </section>
         <section id="survey-preview" class="detail-card survey-preview" hidden>
           <div class="detail-heading"><h3 data-i18n="previewTitle"></h3><p data-i18n="previewIntro"></p></div>

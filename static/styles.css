@@ -45,3 +45,14 @@
 #cloud-result{margin-top:16px}
 #cloud-error{margin:8px 0 0}
 .cloud-plot{height:clamp(360px,55vh,580px)}
+
+.processing-settings{margin-top:0;border-top:0;padding-top:0}
+#track-processing-note{margin-top:0}
+.bag-pickers,.cloud-actions,.bed-next-actions,#bed-downloads .rosbag-actions{margin-top:12px}
+.bag-pickers{gap:7px}
+.bag-picker{position:relative;cursor:pointer;flex:1;text-align:center;padding:8px 9px}
+.bag-picker:focus-within{outline:2px solid #76b8a9;outline-offset:2px}
+#rosbag-inspect{margin-top:8px}
+#recording-details{margin-top:0}
+#recording-details>summary{margin-bottom:10px}
+#bed-coordinate-note{margin-top:14px}

@@ -212,7 +212,6 @@ def test_geotiff_nodata_hole_stays_unknown_in_export(tmp_path):
     ({"reference_mode": "file", "reference_crs": "EPSG:32631"}, "crs_mismatch"),
     ({"reference_mode": "file", "reference_vertical_datum": "ODN"}, "datum_mismatch"),
     ({"vertical_datum": ""}, "missing_vertical_datum"),
-    ({"reference_note": ""}, "invalid_reference"),
     ({"sigma_current": 0.1}, "invalid_config"),
 ])
 def test_incompatible_or_missing_metadata_rejected(changes, code):

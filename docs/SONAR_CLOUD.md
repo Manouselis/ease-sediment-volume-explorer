@@ -1,10 +1,10 @@
 # ROS bag acoustic point clouds
 
-Under **Review a ROS bag recording**, select one bag folder and inspect it. **Acoustic point cloud** opens with **Local survey window, metres** and a six-second window selected. Use **Use selected frame time** or enter seconds from the first recorded message. **Sample and beam indices** displays the closest ping within half a second. It needs no calibration and has no metric export.
+Choose a folder under **ROS bag recording**. Select **Build point cloud** to process the whole recording using the EASE Sonoptix ECHO preset. Open **Recording, calibration and filters** to switch to a six-second short window or a single ping, supply a custom calibration JSON, or adjust the minimum intensity and sample stride.
 
-**Sonar fan, metres** produces one calibrated ping. **Local survey window, metres** combines pings from the requested interval, up to 10 seconds. The default **EASE Sonoptix ECHO · 6 m (experimental)** preset uses the intended sonar settings and measured EASE mounting offsets. Choose **Use a calibration JSON file** whenever the sonar settings, mounting or timing differ. Each export contains a binary PLY and provenance JSON. Colour uses a fixed logarithmic scale to reveal faint echoes. Hover to read original intensity. Adjust minimum intensity or the sample row stride to manage density.
+**Sample and beam indices** displays the closest ping within half a second. It needs no calibration and has no metric export. **Sonar fan, metres** produces one calibrated ping. **Local survey window, metres** combines pings in the selected scope. A short point-cloud window supports up to 10 seconds. Use the start time or choose a sonar frame in **GPS track, sonar frames and recording details** and select **Use selected frame time**.
 
-The GPS plot shows the full recording in RD New. For a merged cloud, orange marks the requested time window on that map. The 3D plot uses local coordinates in metres and shows the boat positions of accepted pings as orange diamonds. The acoustic returns spread away from those positions within the sonar fan.
+The GPS plot shows the full recording in RD New and highlights the selected time coverage. The 3D preview shows the local coordinates in metres and the boat positions of accepted pings. Colour uses a fixed logarithmic scale to reveal faint echoes. Hover to read original intensity.
 
 ## Calibration JSON
 
@@ -64,7 +64,9 @@ For the ECHO ROS wrapper, the image header is assigned after the video read. The
 
 ## Export and command line
 
-The binary little-endian PLY contains x, y, z, range in metres, zero-based beam and sample indices, original uint8 intensity and exact original header seconds and nanoseconds. The same ZIP includes `acoustic_returns_xyz.csv` with the original XYZ columns in metres. Its marker column tells the survey importer these rows are acoustic echoes. The sidecar includes the recording, source part and SQLite row IDs, bag receipt and sonar header stamps, calibration, assumptions and rejected-ping counts. To turn selected returns into a survey, use [bed review](SONAR_BED_REVIEW.md).
+Under **Recording scope**, choose **Whole recording** for the selected survey recording. Processing reads the numbered parts in bounded time chunks and ties them to one RTK-fixed origin. The preview samples up to 15,000 points. **Download whole-recording PLY and report** saves all retained acoustic coordinates in one PLY inside a ZIP. Short-window ZIPs also include CSV. If a cloud exceeds the 15-million-point whole-recording budget, adjust the intensity threshold or sample row stride. The original bags stay local.
+
+The binary little-endian PLY contains x, y, z, range in metres, zero-based beam and sample indices, original uint8 intensity and exact original header seconds and nanoseconds. The short-window ZIP also includes `acoustic_returns_xyz.csv` with the original XYZ columns in metres. Its marker column tells the survey importer these rows are acoustic echoes. The sidecar includes the recording, source part and SQLite row IDs, bag receipt and sonar header stamps, calibration, assumptions and rejected-ping counts. To turn selected returns into a survey, use [bed review](SONAR_BED_REVIEW.md).
 
 From the repo root, after ./setup.sh:
 

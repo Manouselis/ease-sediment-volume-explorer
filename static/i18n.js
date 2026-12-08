@@ -460,8 +460,8 @@ Object.assign(window.EASE_I18N.en, {
   bedExcludeBeam: 'Exclude selected beam', bedRestoreBeam: 'Restore selected beam',
   bedReviewed: 'I reviewed the selected candidate returns',
   bedHeightTie: 'Use a surveyed NAP height tie',
-  bedNAP: 'NAP elevation of local zero for this window (m)', bedControl: 'Height tie source and independent depth check',
-  bedTieHelp: 'Use a surveyed tie for this window and a documented independent depth check. Leave blank for a flat scenario in local heights.',
+  bedNAP: 'Elevation of local zero (m NAP)', bedControl: 'Height tie source and independent depth check',
+  bedTieHelp: 'Use a surveyed tie for this reach and document an independent depth check. Leave blank for a flat scenario in local heights.',
   bedLocalCoordinates: 'RD New horizontal coordinates and local up. Enter the flat reference in the same local metres.',
   bedNAPCoordinates: 'The surveyed height tie is added to local up. Select the matching flat NAP elevation or applicable design profile.',
   bedNoAnchor: 'Review and export in local metres. Volume handoff needs a recorded GNSS anchor.',
@@ -480,8 +480,8 @@ Object.assign(window.EASE_I18N.nl, {
   bedExcludeBeam: 'Gekozen bundel uitsluiten', bedRestoreBeam: 'Gekozen bundel terugzetten',
   bedReviewed: 'Ik heb de geselecteerde mogelijke bodemecho’s beoordeeld',
   bedHeightTie: 'Gebruik een ingemeten NAP-aansluiting',
-  bedNAP: 'NAP-hoogte van het lokale nulpunt voor dit venster (m)', bedControl: 'Bron NAP-aansluiting en onafhankelijke dieptecontrole',
-  bedTieHelp: 'Gebruik een ingemeten aansluiting voor dit venster en een gedocumenteerde onafhankelijke dieptecontrole. Laat leeg voor een vlak scenario met lokale hoogtes.',
+  bedNAP: 'Hoogte van het lokale nulpunt (m NAP)', bedControl: 'Bron NAP-aansluiting en onafhankelijke dieptecontrole',
+  bedTieHelp: 'Gebruik een ingemeten aansluiting voor dit traject en leg een onafhankelijke dieptecontrole vast. Laat leeg voor een vlak scenario met lokale hoogtes.',
   bedLocalCoordinates: 'Horizontale RD-coördinaten en lokale hoogte. Voer de vlakke referentie in dezelfde lokale meters in.',
   bedNAPCoordinates: 'De ingemeten aansluiting wordt bij de lokale hoogte opgeteld. Kies de passende vlakke NAP-hoogte of het geldende ontwerp.',
   bedNoAnchor: 'Bekijk en exporteer in lokale meters. Voor volumeberekening is een vastgelegd GNSS-nulpunt nodig.',
@@ -501,3 +501,75 @@ Object.assign(window.EASE_I18N.nl.errors, {
 });
 window.EASE_I18N.en.warningMessages.ros_bed_scenario = window.EASE_I18N.en.bedScenario;
 window.EASE_I18N.nl.warningMessages.ros_bed_scenario = window.EASE_I18N.nl.bedScenario;
+
+Object.assign(window.EASE_I18N.en, {
+  referenceNote: 'Describe this reference (optional)',
+  referenceNoteHint: 'Add a source or assumption if you have one.',
+  cloudScope: 'Recording scope', cloudScopeWindow: 'Short window', cloudScopeWhole: 'Whole recording',
+  cloudExportWhole: 'Download whole-recording PLY and report',
+  bedPickerHint: 'Uses the recording scope above. Search a distance band from the sonar. The defaults target the shallow Volkspark example.',
+  bedPage: 'Review section', bedSpacing: 'Minimum analysis point spacing (m)',
+  bedWholeCounts: '{total} candidates from {pings} matched pings in the full recording. The review controls show one section at a time.',
+  bedWholePrepare: 'Preparing the reviewed bed and coverage for the whole recording…',
+});
+Object.assign(window.EASE_I18N.nl, {
+  referenceNote: 'Beschrijf deze referentie (optioneel)',
+  referenceNoteHint: 'Voeg een bron of aanname toe als die beschikbaar is.',
+  cloudScope: 'Deel van de opname', cloudScopeWindow: 'Kort venster', cloudScopeWhole: 'Volledige opname',
+  cloudExportWhole: 'Download PLY en rapport van volledige opname',
+  bedPickerHint: 'Gebruikt het gekozen deel van de opname hierboven. Zoek in een afstandsvenster vanaf de sonar. De standaardwaarden zijn ingesteld voor het ondiepe Volksparkvoorbeeld.',
+  bedPage: 'Sectie beoordelen', bedSpacing: 'Minimale afstand tussen analysepunten (m)',
+  bedWholeCounts: '{total} kandidaten uit {pings} gekoppelde pulsen in de volledige opname. Je beoordeelt één sectie tegelijk.',
+  bedWholePrepare: 'De beoordeelde bodem en meetdekking voor de volledige opname voorbereiden…',
+});
+Object.assign(window.EASE_I18N.en.errors, {
+  cloud_whole_navigation: 'Whole-recording processing needs RTK-fixed GPS positions and PX4 attitude in a shared frame.',
+  cloud_whole_size: 'The recording exceeds the full-cloud point budget. Increase minimum intensity or the sample row stride.',
+});
+Object.assign(window.EASE_I18N.nl.errors, {
+  cloud_whole_navigation: 'Verwerking van de volledige opname vereist RTK-vaste GPS-posities en PX4-oriëntatie in hetzelfde stelsel.',
+  cloud_whole_size: 'De volledige puntenwolk bevat te veel punten. Verhoog de minimale intensiteit of gebruik minder rijen.',
+});
+
+Object.assign(window.EASE_I18N.en, {
+  surveyOptions: 'Survey coordinates and preprocessing',
+  stepSettings: 'Processing settings',
+  rosbagUploadTitle: 'ROS bag recording',
+  rosbagFolder: 'Choose folder',
+  rosbagFiles: 'Choose split files',
+  retry: 'Try opening again',
+  recordingDetails: 'GPS track, sonar frames and recording details',
+  cloudTitle: 'Process sonar recording',
+  cloudOptions: 'Recording, calibration and filters',
+  cloudCurrentWhole: 'Whole recording · Local coordinates in metres',
+  cloudCurrentShort: 'Short window · Local coordinates in metres',
+  cloudCurrentPing: 'Single sonar ping',
+  bedPick: 'Find bed returns for volume',
+  bedEdit: 'Exclude or restore returns',
+  bedUse: 'Accept reviewed bed and set reference',
+  bedAccepted: 'Reviewed bed ready for analysis',
+  bedAcceptHint: 'Check the candidate returns before accepting them for a volume estimate.',
+  bedConfirmExport: 'Accept reviewed bed for export',
+  bedDownloads: 'Download reviewed bed',
+});
+Object.assign(window.EASE_I18N.nl, {
+  surveyOptions: 'Meetcoördinaten en voorbewerking',
+  stepSettings: 'Verwerkingsinstellingen',
+  rosbagUploadTitle: 'ROS-bagopname',
+  rosbagFolder: 'Kies map',
+  rosbagFiles: 'Kies losse bestanden',
+  retry: 'Opnieuw openen',
+  recordingDetails: 'GPS-traject, sonarbeelden en opnamegegevens',
+  cloudTitle: 'Sonaropname verwerken',
+  cloudOptions: 'Opname, kalibratie en filters',
+  cloudCurrentWhole: 'Volledige opname · Lokale coördinaten in meters',
+  cloudCurrentShort: 'Kort venster · Lokale coördinaten in meters',
+  cloudCurrentPing: 'Eén sonarpuls',
+  bedPick: 'Zoek bodemecho’s voor volume',
+  bedEdit: 'Echo’s uitsluiten of terugzetten',
+  bedUse: 'Accepteer bodem en stel referentie in',
+  bedAccepted: 'Beoordeelde bodem klaar voor analyse',
+  bedAcceptHint: 'Controleer de mogelijke bodemecho’s voordat je ze gebruikt voor een volumeschatting.',
+  bedConfirmExport: 'Accepteer beoordeelde bodem voor export',
+  bedDownloads: 'Download beoordeelde bodem',
+});

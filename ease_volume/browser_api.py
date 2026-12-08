@@ -22,7 +22,8 @@ from .core import AnalysisError
 
 REQUEST = SimpleNamespace(state=SimpleNamespace(result_owner="browser"))
 RESULT = re.compile(r"/api/results/([a-f0-9]{32})/([\w.-]+)", re.ASCII)
-FILES = ("survey", "reference", "boundary", "sounding")
+FILES = ("survey", "reference", "boundary", "sounding", "sonar_support")
+ROS_RUN = re.compile(r"/api/rosrun/([a-f0-9]{32})(?:/(cloud|bed|page/([0-9]+)))?", re.ASCII)
 
 
 def dispatch(path: str, fields_json: str, files_json: str) -> str:
@@ -35,12 +36,22 @@ def dispatch(path: str, fields_json: str, files_json: str) -> str:
 
             paths = [Path("/incoming") / name for name in names.values()]
             if path == "/api/rosbag/cloud":
-                from .sonar_cloud import build_cloud, cloud_request
-
-                report = build_cloud(paths, cloud_request(fields.get("config", "")))
+                report = server.rosbag_cloud(paths, fields.get("config", ""))
             else:
                 report = inspect_recording(paths)
             return json.dumps({"status": 200, "body": report}, allow_nan=False, separators=(",", ":"))
+        if match := ROS_RUN.fullmatch(path):
+            run, action, page = match.groups()
+            if action == "cloud":
+                result = server.rosrun_cloud(run)
+                return json.dumps({"status": 200, "file": str(result.path), "type": result.media_type})
+            if action == "bed":
+                result = server.rosrun_bed(run, fields.get("selection", ""))
+            elif page is not None:
+                result = server.rosrun_page(run, int(page))
+            else:
+                result = server.rosrun_remove(run)
+            return json.dumps({"status": 200, "body": result}, allow_nan=False, separators=(",", ":"))
         with ExitStack() as files:
             uploads = {
                 role: UploadFile(files.enter_context((Path("/incoming") / role).open("rb")),
@@ -54,7 +65,9 @@ def dispatch(path: str, fields_json: str, files_json: str) -> str:
                 )
             elif path == "/api/analyze":
                 if server.RUNS.exists():
-                    shutil.rmtree(server.RUNS)
+                    for directory in server.RUNS.iterdir():
+                        if directory.is_dir() and directory.name != server.SONAR_RUNS.name:
+                            shutil.rmtree(directory)
                 response = server.run_analysis(
                     REQUEST, fields.get("config", "{}"), fields.get("demo") == "true",
                     **uploads,

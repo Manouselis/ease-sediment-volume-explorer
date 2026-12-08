@@ -1,9 +1,8 @@
 # Review a ROS bag recording
 
-1. Open EASE and expand **Review a ROS bag recording** under **Measured waterbed**.
-2. Select one recording folder. You can also select its numbered .db3 files and optional metadata.yaml together.
-3. Click **Inspect recording**. Review the split gaps, decoded frame count, sonar intensity images and GPS track. Download the JSON report for file hashes, topic counts, timestamp diagnostics and exclusions.
-4. When you have calibrated, georeferenced bed elevations, upload the XYZ through **Measured waterbed**. Select a reference that uses the same height datum and choose the matching track or area workflow.
+1. Under **ROS bag recording**, select one folder or its numbered .db3 files and optional metadata.yaml together. EASE opens the recording automatically.
+2. Open **GPS track, sonar frames and recording details** for split gaps, decoded frame counts, sonar intensity and the GPS track. Download the JSON report for file hashes, topic counts, timestamp diagnostics and exclusions.
+3. Select **Build point cloud** for acoustic inspection or **Find bed returns for volume** for a bed scenario. See [point-cloud options](SONAR_CLOUD.md) and [bed review](SONAR_BED_REVIEW.md).
 
 The reviewer accepts completed, uncompressed ROS 2 Humble SQLite3 bags with CDR messages. It supports up to 32 numbered parts and 1 GiB per recording. A new numbered recording directory belongs to a separate recording even when it came from the same field test. With metadata, EASE checks the exact file list and total message count. Without metadata, it checks that the files share a recording prefix, start with part 0 and are contiguous in chronological order. Bring metadata when available to catch missing final parts.
 
