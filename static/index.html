@@ -135,6 +135,56 @@
             <p data-i18n="rosbagImageHint"></p>
           </div>
           </div>
+          <details class="detail-heading cloud-controls" id="cloud-controls">
+            <summary data-i18n="cloudTitle"></summary>
+            <p class="field-hint" data-i18n="cloudIntro"></p>
+            <fieldset id="cloud-fields" class="fieldset-reset">
+              <div class="cloud-grid">
+                <div class="field">
+                  <label for="cloud-mode" data-i18n="cloudCoordinates"></label>
+                  <select id="cloud-mode">
+                    <option value="index" data-i18n="cloudIndex"></option>
+                    <option value="sonar" data-i18n="cloudSonar"></option>
+                    <option value="survey" data-i18n="cloudSurvey"></option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cloud-time" data-i18n="cloudStart"></label>
+                  <input id="cloud-time" type="number" min="0" step="0.001" value="0">
+                </div>
+                <div class="field" id="cloud-window-field" hidden>
+                  <label for="cloud-window" data-i18n="cloudWindow"></label>
+                  <input id="cloud-window" type="number" min="0.01" max="10" step="any" value="1">
+                </div>
+              </div>
+              <div class="field" id="cloud-calibration-field" hidden>
+                <label for="cloud-calibration" data-i18n="cloudCalibration"></label>
+                <input id="cloud-calibration" type="file" accept=".json,application/json">
+                <p class="field-hint" data-i18n="cloudCalibrationHelp"></p>
+              </div>
+              <details class="advanced-settings">
+                <summary data-i18n="cloudFiltering"></summary>
+                <div class="cloud-grid">
+                  <div class="field"><label for="cloud-intensity" data-i18n="cloudMinIntensity"></label><input id="cloud-intensity" type="number" min="0" max="255" step="1" value="8"></div>
+                  <div class="field"><label for="cloud-stride" data-i18n="cloudStride"></label><input id="cloud-stride" type="number" min="1" max="64" step="1" value="1"></div>
+                </div>
+              </details>
+              <div class="rosbag-actions">
+                <button type="button" class="button button-demo" id="cloud-build" data-i18n="cloudBuild"></button>
+                <button type="button" class="button button-demo" id="cloud-use-frame" data-i18n="cloudUseFrame"></button>
+              </div>
+            </fieldset>
+            <div id="cloud-error" class="form-error" role="alert" hidden></div>
+            <section id="cloud-result" hidden>
+              <h4 data-i18n="cloudResultTitle"></h4>
+              <p class="field-hint" id="cloud-summary" role="status"></p>
+              <p class="preview-height-note" id="cloud-note"></p>
+              <div class="rosbag-plot cloud-plot" id="cloud-plot" role="img" data-i18n-aria="cloudResultTitle"></div>
+              <div class="rosbag-actions">
+                <button type="button" class="button button-demo" id="cloud-export" data-i18n="cloudExport" hidden></button>
+              </div>
+            </section>
+          </details>
           <div class="detail-heading rosbag-actions">
             <button type="button" class="button button-demo" id="rosbag-export" data-i18n="rosbagDownload"></button>
             <button type="button" class="button button-demo" id="rosbag-upload-bed" data-i18n="rosbagUploadBed"></button>

@@ -30,10 +30,16 @@ def dispatch(path: str, fields_json: str, files_json: str) -> str:
     fields = json.loads(fields_json)
     names = json.loads(files_json)
     try:
-        if path == "/api/rosbag/inspect":
+        if path in {"/api/rosbag/inspect", "/api/rosbag/cloud"}:
             from .rosbag import inspect_recording
 
-            report = inspect_recording([Path("/incoming") / name for name in names.values()])
+            paths = [Path("/incoming") / name for name in names.values()]
+            if path == "/api/rosbag/cloud":
+                from .sonar_cloud import build_cloud, cloud_request
+
+                report = build_cloud(paths, cloud_request(fields.get("config", "")))
+            else:
+                report = inspect_recording(paths)
             return json.dumps({"status": 200, "body": report}, allow_nan=False, separators=(",", ":"))
         with ExitStack() as files:
             uploads = {

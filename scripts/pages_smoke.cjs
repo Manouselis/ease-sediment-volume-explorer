@@ -83,6 +83,23 @@ async function summary(page) {
     const report = JSON.parse(fs.readFileSync(await review.path(), 'utf8'));
     assert.deepEqual(report.parts.map(part => part.file), ['synthetic_0.db3','synthetic_1.db3']);
     assert.equal(report.volume_available, false);
+    await page.locator('#cloud-controls > summary').click();
+    await page.locator('#cloud-use-frame').click();
+    await page.locator('#cloud-build').click();
+    await finished(page,'#cloud-result');
+    await page.waitForFunction(() => document.getElementById('cloud-plot').data?.[0]?.type === 'scatter3d');
+    assert.match(await page.locator('#cloud-note').textContent(), /Metric export requires verified calibration/);
+    assert.equal(await page.locator('#cloud-export').isVisible(), false);
+    await page.locator('#cloud-mode').selectOption('survey');
+    await page.locator('#cloud-time').fill('0');
+    await page.locator('#cloud-window').fill('3');
+    await page.locator('#cloud-calibration').setInputFiles(path.join(fixtures,'cloud-calibration.json'));
+    await page.locator('#cloud-build').click();
+    await finished(page,'#cloud-result');
+    assert.match(await page.locator('#cloud-summary').textContent(), /1,488 points displayed · Accepted pings 2/);
+    const cloud = await save(page, '#cloud-export');
+    assert.equal(cloud.suggestedFilename(), 'synthetic-returns.zip');
+    assert.equal(fs.readFileSync(await cloud.path()).subarray(0, 2).toString(), 'PK');
 
     const rows = ['x,y,z'];
     for (let x=0;x<=4;x++) for (let y=0;y<=4;y++) rows.push(`${x},${y},${1+x/10+y/100}`);

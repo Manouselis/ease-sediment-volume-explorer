@@ -7,6 +7,7 @@ import shutil
 import uuid
 import zipfile
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -114,9 +115,9 @@ def inspect_upload(survey: UploadFile | None = File(None), crs: str = Form("EPSG
         return inspect_survey(path, crs, z_convention, vertical_datum, save_sounding(sounding, Path(folder)))
 
 
-@app.post("/api/rosbag/inspect")
-def inspect_rosbag_upload(recording: list[UploadFile] = File(...)):
-    from .rosbag import MAX_BYTES, MAX_METADATA_BYTES, MAX_PARTS, PART_NAME, inspect_recording
+@contextmanager
+def uploaded_recording(recording: list[UploadFile]):
+    from .rosbag import MAX_BYTES, MAX_METADATA_BYTES, MAX_PARTS, PART_NAME
 
     names = [entry.filename or "" for entry in recording]
     if (len(names) > MAX_PARTS + 1 or len(names) != len(set(names))
@@ -133,7 +134,24 @@ def inspect_rosbag_upload(recording: list[UploadFile] = File(...)):
             with path.open("wb") as target:
                 shutil.copyfileobj(entry.file, target, length=MIB)
             paths.append(path)
+        yield paths
+
+
+@app.post("/api/rosbag/inspect")
+def inspect_rosbag_upload(recording: list[UploadFile] = File(...)):
+    from .rosbag import inspect_recording
+
+    with uploaded_recording(recording) as paths:
         return inspect_recording(paths)
+
+
+@app.post("/api/rosbag/cloud")
+def rosbag_cloud_upload(recording: list[UploadFile] = File(...), config: str = Form(...)):
+    from .sonar_cloud import build_cloud, cloud_request
+
+    settings = cloud_request(config)
+    with uploaded_recording(recording) as paths:
+        return build_cloud(paths, settings)
 
 
 @app.post("/api/analyze")

@@ -22,7 +22,7 @@ async function initialize() {
 
 async function handle({id, path, fields, files}) {
   try {
-    const review = path === '/api/rosbag/inspect';
+    const review = path === '/api/rosbag/inspect' || path === '/api/rosbag/cloud';
     const filenames = Object.values(files).map(file => file.name);
     if (review && (new Set(filenames).size !== filenames.length || filenames.some(name =>
       name !== 'metadata.yaml' && !/^[A-Za-z0-9._-]{1,160}_\d{1,2}\.db3$/.test(name)))) {

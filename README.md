@@ -120,6 +120,10 @@ GPS track and split gaps, then download the JSON report. Use the existing
 XYZ upload when calibrated bed elevations and a matching reference are
 available. [ROS bag guide](docs/ROSBAG_REVIEW.md)
 
+In the recording review, open **Acoustic point cloud** to rotate an unscaled
+ping preview, or load verified calibration to export a sonar-frame or
+merged survey-local PLY with provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
+
 ## Calculation and exports
 
 See [ALGORITHMS.md](docs/ALGORITHMS.md) for the exact processing, equation, filtering and numerical limitations.

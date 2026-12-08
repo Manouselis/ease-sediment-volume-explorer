@@ -10,14 +10,17 @@ from rosbags.typesys import Stores, get_types_from_msg, get_typestore
 
 SONAR_TYPE = "sensor_msgs/msg/Image"
 GPS_TYPE = "px4_msgs/msg/SensorGps"
+ODOM_TYPE = "px4_msgs/msg/VehicleOdometry"
 EPOCH_NS = 1_800_000_000_000_000_000
 
 
-def write_rosbag_fixture(output: Path) -> list[Path]:
+def write_rosbag_fixture(output: Path, *, with_odometry: bool = False) -> list[Path]:
     output.mkdir(parents=True, exist_ok=True)
     store = get_typestore(Stores.ROS2_HUMBLE)
     definition = Path(__file__).resolve().parents[1] / "ease_volume/px4/SensorGps.msg"
     store.register(get_types_from_msg(definition.read_text(), GPS_TYPE))
+    if with_odometry:
+        store.register(get_types_from_msg(definition.with_name("VehicleOdometry.msg").read_text(), ODOM_TYPE))
     image_cls = store.types[SONAR_TYPE]
     gps_cls = store.types[GPS_TYPE]
     header_cls = store.types["std_msgs/msg/Header"]
@@ -47,11 +50,37 @@ def write_rosbag_fixture(output: Path) -> list[Path]:
                 (1, stamp + 20_000_000, bytes(store.serialize_cdr(image, SONAR_TYPE))),
                 (2, stamp + 40_000_000, bytes(store.serialize_cdr(gps_cls(**gps), GPS_TYPE))),
             ])
+            if with_odometry:
+                db.execute("INSERT INTO topics VALUES (3, '/fmu/out/vehicle_odometry', ?, 'cdr')", (ODOM_TYPE,))
+                odometry = store.types[ODOM_TYPE]
+                for side in (-1, 1):
+                    sample = stamp // 1000 + side * 50_000
+                    zeros = np.zeros(3, dtype=np.float32)
+                    msg = odometry(sample, sample, 1, np.array([3 * split + side * .1, 2, 0], np.float32),
+                                   np.array([1, 0, 0, 0], np.float32), 1,
+                                   zeros, zeros, zeros, zeros, zeros, 0, 100)
+                    db.execute("INSERT INTO messages(topic_id, timestamp, data) VALUES (3, ?, ?)",
+                               (sample * 1000 + 1_000_000, bytes(store.serialize_cdr(msg, ODOM_TYPE))))
             db.commit()
         parts.append(part)
     manifest = output / "metadata.yaml"
     manifest.write_text(json.dumps({"rosbag2_bagfile_information": {
         "storage_identifier": "sqlite3", "relative_file_paths": [p.name for p in parts],
-        "message_count": 4,
+        "message_count": 8 if with_odometry else 4,
     }}))
     return [*parts, manifest]
+
+
+def cloud_calibration() -> dict:
+    return {
+        "recording": "synthetic", "verified": True, "source": "Synthetic fixture with known geometry",
+        "operating_mode": "synthetic", "configured_range_m": 2,
+        "row_ranges_m": [.1 + i * .05 for i in range(32)],
+        "beam_angles_deg": list(range(-46, 47, 4)),
+        "pose": {
+            "source": "Synthetic matching clocks and measured offsets",
+            "sonar_offset_frd_m": [1, 0, .2], "gps_offset_frd_m": [1, 0, 0],
+            "sonar_to_body_frd": [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+            "odometry_origin": "gps_antenna", "sonar_header_to_pose_s": 0, "max_pose_gap_s": .2,
+        },
+    }

@@ -13,7 +13,7 @@
     demoNoteAuto: false, resultNoteAuto: false, plotWidth: 0,
     verticalScale: 'auto', cameraRevision: 0, bedPatchFocused: false,
     preview: null, previewView: '3d', previewCameraRevision: 0, analysisBounds: null, inspecting: false,
-    profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0
+    profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0, reviewedBagFiles: [], cloud: null
   };
   const t = key => {
     const value = key.split('.').reduce((o, k) => o?.[k], window.EASE_I18N[state.lang]);
@@ -75,6 +75,7 @@
     renderError();
     renderRosbagSelection();
     if (state.rosbag) renderRosbagReview();
+    if (state.cloud) renderCloud();
     if (state.preview) renderPreview();
     if (state.result) renderResults();
   }
@@ -154,7 +155,7 @@
     renderError();
   }
   function renderError() {
-    for (const id of ['form-error', 'inspect-error', 'rosbag-error']) {
+    for (const id of ['form-error', 'inspect-error', 'rosbag-error', 'cloud-error']) {
       $(id).hidden = state.error?.target !== id;
       $(id).replaceChildren();
     }
@@ -166,6 +167,7 @@
     const fieldLabels={surface_method:'surfaceMethod',kriging_model:'variogramModel',kriging_fit:'fitMode',kriging_nugget:'nugget',kriging_partial_sill:'partialSill',kriging_range:'krigingRange',kriging_radius:'krigingRadius',kriging_neighbors:'krigingNeighbors',kriging_max_se:'maxSE',crs:'crs',vertical_datum:'datum',reference_crs:'crs',reference_vertical_datum:'datum',reference_note:'referenceNote',reference_elevation:'refElevation',cell_size:'cellSize',max_edge:'maxEdge',filter_k:'filterK',filter_floor:'filterFloor',neighbors:'neighbors',sigma_current:'sigmaCurrent',sigma_reference:'sigmaReference',reference_mode:'refMode',reference_type:'refType',z_convention:'zConvention'};
     const fields=(state.error.params.fields || []).filter(key=>fieldLabels[key]).map(key=>t(fieldLabels[key]));
     if(fields.length) box.append(el('p',`${t('checkFields')}: ${fields.join(', ')}.`));
+    if (state.error.params.cloud_fields?.length) box.append(el('p', state.error.params.cloud_fields.join(', ')));
   }
   function clearError() { state.error = null; renderError(); }
 
@@ -346,6 +348,8 @@
     if (!state.rosbag && !state.rosbagFiles.length) return;
     state.rosbag = null;
     state.rosbagFiles = [];
+    state.reviewedBagFiles = [];
+    clearCloud();
     $('rosbag-folder').value = $('rosbag-files').value = '';
     $('rosbag-review').hidden = true;
     $('run-analysis').disabled = state.busy;
@@ -387,6 +391,12 @@
       report.local_request_elapsed_s = (Date.now() - started) / 1000;
       state.rosbag = report;
       state.rosbagFrame = 0;
+      state.reviewedBagFiles = [...state.rosbagFiles];
+      clearCloud();
+      $('cloud-controls').open = false;
+      $('cloud-mode').value = 'index';
+      $('cloud-calibration').value = '';
+      setCloudTime();
       state.demo = null;
       state.files.survey = null;
       $('survey-file').value = $('survey-sounding').value = '';
@@ -489,6 +499,135 @@
     download.href = url;
     download.download = state.rosbag.recording + '-review.json';
     download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function clearCloud() {
+    state.cloud = null;
+    $('cloud-result').hidden = true;
+    $('cloud-export').hidden = true;
+    if (window.Plotly && $('cloud-plot').data) Plotly.purge($('cloud-plot'));
+  }
+
+  function setCloudTime() {
+    const frame = state.rosbag?.frames[state.rosbagFrame];
+    $('cloud-time').value = frame ? frame.elapsed_s.toFixed(3) : '0';
+    updateCloudControls();
+  }
+
+  function updateCloudControls() {
+    const mode = $('cloud-mode').value;
+    $('cloud-window-field').hidden = mode !== 'survey';
+    $('cloud-calibration-field').hidden = mode === 'index';
+    clearCloud();
+    if (state.error?.target === 'cloud-error') clearError();
+  }
+
+  async function inspectCloud() {
+    if (state.busy || !state.reviewedBagFiles.length) return;
+    clearCloud();
+    clearError();
+    const form = new FormData();
+    state.reviewedBagFiles.forEach(file => form.append('recording', file, file.name));
+    const mode = $('cloud-mode').value;
+    const settings = {
+      mode, start_s: $('cloud-time').valueAsNumber, duration_s: $('cloud-window').valueAsNumber,
+      min_intensity: $('cloud-intensity').valueAsNumber, sample_stride: $('cloud-stride').valueAsNumber
+    };
+    const file = $('cloud-calibration').files[0];
+    if (mode !== 'index' && (!file || file.size > 256 * 1024)) {
+      return showError('cloud_calibration', {}, true, 'cloud-error');
+    }
+    $('cloud-fields').disabled = true;
+    $('cloud-build').textContent = t('cloudLoading');
+    state.inspecting = true;
+    setBusy(true);
+    try {
+      if (mode !== 'index') {
+        try {
+          settings.calibration = JSON.parse(await file.text());
+        } catch {
+          showError('cloud_calibration', {}, true, 'cloud-error');
+          return;
+        }
+      }
+      form.append('config', JSON.stringify(settings));
+      const response = await apiFetch('/api/rosbag/cloud', {method:'POST', body:form});
+      const cloud = await response.json();
+      if (!response.ok) {
+        showError(cloud.error?.code || 'processing_failed', cloud.error?.params || {}, true, 'cloud-error');
+        return;
+      }
+      state.cloud = cloud;
+      renderCloud();
+    } catch {
+      showError(browserFetch ? 'browserEngineError' : 'networkError', {}, false, 'cloud-error');
+    } finally {
+      state.inspecting = false;
+      setBusy(false);
+      $('cloud-fields').disabled = false;
+      $('cloud-build').textContent = t('cloudBuild');
+    }
+  }
+
+  function renderCloud() {
+    const {report, preview, bundle} = state.cloud;
+    const rejected = Object.values(report.rejected_pings).reduce((a, b) => a + b, 0);
+    $('cloud-summary').textContent = t('cloudCounts')
+      .replace('{shown}', fmt(report.preview_point_count, 0)).replace('{points}', fmt(report.point_count, 0))
+      .replace('{pings}', fmt(report.accepted_pings, 0)).replace('{rejected}', fmt(rejected, 0));
+    const note = report.considered_pings === 0 ? 'cloudNoPings'
+      : report.accepted_pings === 0 ? 'cloudNoAccepted'
+      : report.point_count === 0 ? 'cloudNoReturns'
+      : report.mode === 'index' ? 'cloudIndexNote' : 'cloudMetricNote';
+    $('cloud-note').textContent = t(note);
+    $('cloud-result').hidden = false;
+    $('cloud-export').hidden = !bundle;
+    $('cloud-plot').hidden = !report.point_count;
+    if (!report.point_count) return;
+    const keys = report.mode === 'index' ? ['rosbagSampleIndex','rosbagBeamIndex','cloudPlaneIndex']
+      : report.mode === 'sonar' ? ['cloudCentreM','cloudAcrossM','cloudPlaneM'] : ['cloudEastM','cloudNorthM','cloudUpM'];
+    const dimensions = ['x', 'y', 'z'];
+    const bounds = dimensions.map(key => [Math.min(...preview[key]), Math.max(...preview[key])]);
+    const span = Math.max(0.1, ...bounds.map(([lo, hi]) => hi - lo));
+    const widths = bounds.map(([lo, hi]) => Math.max(hi - lo + 0.1 * span, 0.18 * span));
+    const axes = Object.fromEntries(dimensions.map((key, i) => {
+      const middle = (bounds[i][0] + bounds[i][1]) / 2;
+      const start = middle - widths[i] / 2;
+      const lo = report.mode === 'index' && i < 2 ? Math.max(0, start) : start;
+      const title = report.mode === 'index' && i === 0 ? '' : t(keys[i]);
+      return [key + 'axis', {title:{text:title},backgroundcolor:'#edf3f2',showbackground:true,
+        gridcolor:'#d8e4e3',range:[lo, lo + widths[i]],nticks:5,
+        visible: i !== 2 || report.mode !== 'index'}];
+    }));
+    const ticks = [0, 2, 10, 50, 255];
+    const camera = report.mode === 'index'
+      ? {eye:{x:0.34,y:-0.16,z:1.24},up:{x:1,y:0,z:0},projection:{type:'orthographic'}}
+      : {eye:{x:1.25,y:-1.45,z:1.62}};
+    const aspectratio = report.mode === 'index' ? {x:0.76,y:1.55,z:0.12}
+      : {x:widths[0]/span,y:widths[1]/span,z:widths[2]/span};
+    Plotly.react($('cloud-plot'), [{
+      type:'scatter3d', mode:'markers', x:preview.x, y:preview.y, z:preview.z, customdata:preview.intensity,
+      marker:{size:2.4, color:preview.intensity.map(Math.log1p), colorscale:[[0,'#1a3945'],[0.55,'#397e83'],[1,'#ffecb3']],
+        cmin:0,cmax:Math.log1p(255),opacity:0.9,showscale:true,
+        colorbar:{title:{text:t('rosbagIntensity'),side:'right'},thickness:13,len:0.8,
+          tickvals:ticks.map(Math.log1p),ticktext:ticks.map(String)}},
+      hovertemplate:`${t(keys[0])} %{x:.3f}<br>${t(keys[1])} %{y:.3f}<br>${t(keys[2])} %{z:.3f}<br>${t('rosbagIntensity')} %{customdata}<extra></extra>`
+    }], {
+      paper_bgcolor:'#fff',font:{size:12,color:'#37545a'},margin:{l:10,r:35,t:5,b:10},
+      scene:{...axes,aspectmode:'manual',aspectratio,camera},
+    }, {responsive:true,displayModeBar:false});
+  }
+
+  function exportCloud() {
+    const {bundle, report} = state.cloud;
+    if (!bundle) return;
+    const data = Uint8Array.from(atob(bundle), char => char.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([data], {type:'application/zip'}));
+    const link = el('a');
+    link.href = url;
+    link.download = report.recording + '-returns.zip';
+    link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
@@ -1105,6 +1244,10 @@
   });
   $('rosbag-export').addEventListener('click', exportRosbagReview);
   $('rosbag-upload-bed').addEventListener('click', () => $('survey-file').click());
+  $('cloud-fields').addEventListener('change', updateCloudControls);
+  $('cloud-use-frame').addEventListener('click', setCloudTime);
+  $('cloud-build').addEventListener('click', inspectCloud);
+  $('cloud-export').addEventListener('click', exportCloud);
   document.querySelectorAll('[data-preview-view]').forEach(button => button.addEventListener('click', () => {
     state.previewView = button.dataset.previewView;
     renderPreviewPlot();
