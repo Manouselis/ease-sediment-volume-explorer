@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 
 from ease_volume import server
 from ease_volume.core import AnalysisError
-from ease_volume.sonar_cloud import Odometry, VERTEX_TYPE, build_cloud, cloud_request, pose_at
+from ease_volume.sonar_cloud import Odometry, VERTEX_TYPE, build_cloud, cloud_request, gnss_position_at, pose_at
 from scripts.make_rosbag_fixture import cloud_calibration, write_rosbag_fixture
 
 
@@ -61,6 +61,85 @@ def test_ply_keeps_nominal_fan_geometry_and_recorded_observations(tmp_path):
     assert provenance["frame"] == "sonar_fan"
     assert provenance["pings"][0]["part"] == "synthetic_0.db3"
     assert provenance["calibration"]["source"] == "Synthetic fixture with known geometry"
+
+
+def test_experimental_fan_requires_opt_in_and_keeps_replay_config(tmp_path):
+    parts = write_rosbag_fixture(tmp_path)
+    calibration = cloud_calibration()
+    del calibration["row_ranges_m"], calibration["beam_angles_deg"]
+    calibration.update(verified=False, assumed_elevation_deg=10, nominal_vertical_fov_deg=20,
+                       uniform_fan={"rows": 32, "columns": 24, "row_offset_bins": .5,
+                                    "horizontal_fov_deg": 120, "reverse_columns": True})
+    with pytest.raises(AnalysisError, match="cloud_experimental_opt_in"):
+        cloud(parts, start_s=0, mode="sonar", calibration=calibration)
+    settings = {"mode": "sonar", "start_s": 0, "allow_experimental": True, "calibration": calibration}
+    header, vertices, report = unpack(cloud(parts, **settings))
+    assert b"comment calibration experimental" in header
+    assert b"comment validated_bathymetry false" in header
+    assert report["calibration_status"] == "experimental" and report["validated_bathymetry"] is False
+    distance, azimuth, elevation = 2 / 32 / 2, np.deg2rad(17.5), np.deg2rad(10)
+    np.testing.assert_allclose([vertices[axis][0] for axis in ("x", "y", "z")], [
+        distance * np.cos(elevation) * np.cos(azimuth), distance * np.cos(elevation) * np.sin(azimuth),
+        distance * np.sin(elevation),
+    ])
+    _, replay, _ = unpack(cloud(parts, **report["requested"], calibration=report["calibration"]))
+    np.testing.assert_array_equal(replay, vertices)
+    for bad in (calibration | {"verified": True}, calibration | {"assumed_elevation_deg": 11},
+                calibration | {"row_ranges_m": [0]}):
+        with pytest.raises(AnalysisError, match="cloud_calibration"):
+            cloud(parts, **(settings | {"calibration": bad}))
+
+
+def test_experimental_merge_applies_latency_before_matching_poses(tmp_path):
+    parts = write_rosbag_fixture(tmp_path, with_odometry=True)
+    calibration = cloud_calibration() | {"verified": False}
+    settings = {"mode": "survey", "start_s": 0, "duration_s": 3, "allow_experimental": True,
+                "calibration": calibration}
+    with pytest.raises(AnalysisError, match="cloud_pose_calibration"):
+        cloud(parts, **settings)
+    calibration["pose"].update(acquisition_latency_s=.04, sonar_header_to_pose_s=.01)
+    _, vertices, report = unpack(cloud(parts, **settings))
+    assert report["accepted_pings"] == 2
+    assert vertices["y"][0] == pytest.approx(-.06)
+    ping = report["pings"][0]
+    assert int(ping["sonar_header_ns"]) - int(ping["pose_target_ns"]) == 30_000_000
+    calibration["pose"]["acquisition_latency_s"] = .06
+    assert cloud(parts, **settings)["report"]["accepted_pings"] == 2
+    calibration["pose"]["acquisition_latency_s"] = .061
+    assert cloud(parts, **settings)["report"]["accepted_pings"] == 0
+
+
+def test_experimental_gnss_utc_merge_uses_receiver_position_and_antenna_offset(tmp_path):
+    parts = write_rosbag_fixture(tmp_path, with_odometry=True)
+    calibration = cloud_calibration() | {"verified": False}
+    calibration["pose"].update(position_source="gnss_utc", acquisition_latency_s=0)
+    settings = {"mode": "survey", "start_s": 0, "duration_s": 3, "allow_experimental": True,
+                "calibration": calibration}
+    _, points, report = unpack(cloud(parts, **settings))
+    assert report["frame"] == "gnss_utc_local_enu"
+    assert report["accepted_pings"] == 2
+    assert report["gnss_origin"]["latitude_deg"] == 52
+    for ping in report["pings"]:
+        assert ping["gnss_target_utc_ns"] == ping["sonar_header_ns"]
+    # 0.0001 degrees of latitude is about 11.13 m north here. Fused odometry in the fixture advances only 3 m.
+    assert points["y"][744] == pytest.approx(11.13, abs=.02)
+    assert points["y"][0] == 0
+    assert points["x"][0] == pytest.approx(-.1 * np.sin(np.deg2rad(14)))
+    assert points["z"][0] == pytest.approx(-.2 - .1 * np.cos(np.deg2rad(14)))
+    calibration["pose"]["acquisition_latency_s"] = .01
+    missing = cloud(parts, **settings)["report"]
+    assert missing["accepted_pings"] == 0 and missing["rejected_pings"]["missing_or_unreliable_gnss"] == 2
+    calibration["pose"]["odometry_origin"] = "pixhawk"
+    with pytest.raises(AnalysisError, match="cloud_pose_calibration"):
+        cloud(parts, **settings)
+
+
+def test_gnss_position_interpolation_stops_at_gaps_and_track_edges():
+    times = [1_000, 1_200, 1_600]
+    positions = np.array([[0, 0, 0], [2, 4, 6], [8, 8, 8]])
+    np.testing.assert_array_equal(gnss_position_at(times, positions, 1_100, 200), [1, 2, 3])
+    assert gnss_position_at(times, positions, 1_400, 200) is None
+    assert gnss_position_at(times, positions, 999, 200) is None
 
 
 def test_merged_cloud_interpolates_pose_across_splits_without_double_offset(tmp_path):

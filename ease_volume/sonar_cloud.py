@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pyproj import Transformer
 from rosbags.serde import SerdeError
 from scipy.spatial.transform import Rotation, Slerp
 
 from .core import AnalysisError
-from .rosbag import MAX_IMAGE_BYTES, ODOMETRY, SONAR, frame_array, open_part, recording_order, review_types
+from .rosbag import GPS, MAX_IMAGE_BYTES, ODOMETRY, SONAR, frame_array, open_part, recording_order, review_types
 
 SECOND = 10**9
 MAX_PINGS = 128
@@ -38,7 +39,19 @@ class PoseCalibration(CloudModel):
     sonar_to_body_frd: tuple[Vector, Vector, Vector]
     odometry_origin: Literal["pixhawk", "gps_antenna"]
     sonar_header_to_pose_s: float = Field(ge=-10, le=10)
+    acquisition_latency_s: float | None = Field(default=None, ge=0, le=5)
     max_pose_gap_s: float = Field(gt=0, le=1)
+    position_source: Literal["vehicle_odometry", "gnss_utc"] = "vehicle_odometry"
+    max_gnss_gap_s: float = Field(default=0.5, gt=0, le=2)
+
+
+class UniformFan(CloudModel):
+    rows: int = Field(ge=1, le=8192)
+    columns: int = Field(ge=1, le=1024)
+    near_range_m: float = Field(default=0, ge=0, lt=200)
+    row_offset_bins: float = Field(default=0, ge=0, le=1)
+    horizontal_fov_deg: float = Field(gt=0, le=180)
+    reverse_columns: StrictBool = False
 
 
 class CloudCalibration(CloudModel):
@@ -46,9 +59,12 @@ class CloudCalibration(CloudModel):
     source: str = Field(min_length=1, max_length=400)
     operating_mode: str = Field(min_length=1, max_length=100)
     configured_range_m: float = Field(gt=0, le=200)
-    row_ranges_m: list[Annotated[float, Field(ge=0, le=200)]] = Field(min_length=1, max_length=8192)
-    beam_angles_deg: list[Annotated[float, Field(ge=-90, le=90)]] = Field(min_length=1, max_length=1024)
-    verified: Literal[True]
+    row_ranges_m: list[Annotated[float, Field(ge=0, le=200)]] | None = Field(default=None, min_length=1, max_length=8192)
+    beam_angles_deg: list[Annotated[float, Field(ge=-90, le=90)]] | None = Field(default=None, min_length=1, max_length=1024)
+    uniform_fan: UniformFan | None = None
+    assumed_elevation_deg: float = Field(default=0, ge=-90, le=90)
+    nominal_vertical_fov_deg: float | None = Field(default=None, gt=0, le=180)
+    verified: StrictBool
     pose: PoseCalibration | None = None
 
 
@@ -58,6 +74,7 @@ class CloudRequest(CloudModel):
     duration_s: float = Field(default=1, gt=0, le=10)
     min_intensity: int = Field(default=8, ge=0, le=255)
     sample_stride: int = Field(default=1, ge=1, le=64)
+    allow_experimental: StrictBool = False
     calibration: CloudCalibration | None = None
 
 
@@ -143,6 +160,26 @@ def require_calibration(settings: CloudRequest, recording: str):
     if (calibration is None or calibration.recording != recording
             or not calibration.source.strip() or not calibration.operating_mode.strip()):
         raise AnalysisError("cloud_calibration")
+    if not calibration.verified and not settings.allow_experimental:
+        raise AnalysisError("cloud_experimental_opt_in")
+    fan = calibration.uniform_fan
+    if fan is not None:
+        if (calibration.verified or calibration.row_ranges_m is not None or calibration.beam_angles_deg is not None
+                or fan.near_range_m >= calibration.configured_range_m):
+            raise AnalysisError("cloud_calibration")
+        span = calibration.configured_range_m - fan.near_range_m
+        ranges = fan.near_range_m + (np.arange(fan.rows) + fan.row_offset_bins) * (span / fan.rows)
+        angles = ((np.arange(fan.columns) + 0.5) / fan.columns - 0.5) * fan.horizontal_fov_deg
+        calibration = calibration.model_copy(update={
+            "row_ranges_m": ranges.tolist(), "beam_angles_deg": (angles[::-1] if fan.reverse_columns else angles).tolist(),
+        })
+    elif calibration.row_ranges_m is None or calibration.beam_angles_deg is None:
+        raise AnalysisError("cloud_calibration")
+    if calibration.verified and calibration.assumed_elevation_deg != 0:
+        raise AnalysisError("cloud_calibration")
+    aperture = calibration.nominal_vertical_fov_deg
+    if aperture is not None and abs(calibration.assumed_elevation_deg) > aperture / 2:
+        raise AnalysisError("cloud_calibration")
     ranges = np.asarray(calibration.row_ranges_m)
     angles = np.asarray(calibration.beam_angles_deg)
     diffs = np.diff(angles)
@@ -152,7 +189,9 @@ def require_calibration(settings: CloudRequest, recording: str):
         raise AnalysisError("cloud_calibration")
     if settings.mode == "survey":
         pose = calibration.pose
-        if pose is None or not pose.source.strip():
+        if pose is None or not pose.source.strip() or (not calibration.verified and pose.acquisition_latency_s is None):
+            raise AnalysisError("cloud_pose_calibration")
+        if pose.position_source == "gnss_utc" and (pose.odometry_origin != "gps_antenna" or calibration.verified):
             raise AnalysisError("cloud_pose_calibration")
         matrix = np.asarray(pose.sonar_to_body_frd)
         if not np.allclose(matrix.T @ matrix, np.eye(3), atol=1e-5, rtol=0) or abs(np.linalg.det(matrix) - 1) > 1e-5:
@@ -166,11 +205,13 @@ def return_coordinates(rows, beams, calibration) -> tuple[np.ndarray, np.ndarray
         return np.column_stack((rows, beams, np.zeros(len(rows)))), np.zeros(len(rows))
     ranges = np.asarray(calibration.row_ranges_m)[rows]
     angle = np.deg2rad(np.asarray(calibration.beam_angles_deg)[beams])
-    return np.column_stack((ranges * np.cos(angle), ranges * np.sin(angle), np.zeros(len(rows)))), ranges
+    elevation = np.deg2rad(calibration.assumed_elevation_deg)
+    projected = ranges * np.cos(elevation)
+    return np.column_stack((projected * np.cos(angle), projected * np.sin(angle), ranges * np.sin(elevation))), ranges
 
 
-def decode_poses(parts, store, first: int, last: int) -> list[Odometry]:
-    # The caller supplies verified alignment to timestamp_sample. Receipt
+def decode_poses(parts, store, first: int, last: int, *, require_position: bool = True) -> list[Odometry]:
+    # The caller specifies alignment to timestamp_sample. Receipt
     # time only bounds the database read and is never used for interpolation.
     poses = {}
     for _, _, _, raw in window_messages(parts, "/fmu/out/vehicle_odometry", ODOMETRY, first, last):
@@ -178,12 +219,12 @@ def decode_poses(parts, store, first: int, last: int) -> list[Odometry]:
             if raw is None:
                 continue
             msg = store.deserialize_cdr(raw, ODOMETRY)
-            if (msg.pose_frame != 1 or not msg.timestamp_sample or not np.isfinite(msg.position).all()
+            if (msg.pose_frame != 1 or not msg.timestamp_sample or (require_position and not np.isfinite(msg.position).all())
                     or abs(np.linalg.norm(msg.q) - 1) > .02 or not np.isfinite(msg.q).all()):
                 continue
             stamp = msg.timestamp_sample * 1000
             rotation = Rotation.from_quat(msg.q, scalar_first=True)
-            data = Odometry(stamp, msg.position, rotation, msg.reset_counter)
+            data = Odometry(stamp, msg.position if require_position else np.zeros(3), rotation, msg.reset_counter)
             if stamp in poses:
                 # A timestamp shared by two records cannot establish a unique pose.
                 poses[stamp] = None
@@ -192,6 +233,49 @@ def decode_poses(parts, store, first: int, last: int) -> list[Odometry]:
         except (ValueError, AssertionError, IndexError, struct.error, SerdeError):
             continue
     return [pose for _, pose in sorted(poses.items()) if pose is not None]
+
+
+def decode_gnss_track(parts, store, first, last, anchor_ns):
+    """Use RTK-fixed receiver UTC, with a receipt-time check for clock plausibility."""
+    fixes = {}
+    for _, _, receipt, raw in window_messages(parts, "/fmu/out/vehicle_gps_position", GPS, first, last):
+        if raw is None:
+            continue
+        try:
+            msg = store.deserialize_cdr(raw, GPS)
+            stamp = msg.time_utc_usec * 1000
+            xyz = (msg.longitude_deg, msg.latitude_deg, msg.altitude_ellipsoid_m)
+            if (msg.fix_type == 6 and abs(receipt - stamp) <= 2 * SECOND and np.isfinite(xyz).all()
+                    and abs(xyz[0]) <= 180 and abs(xyz[1]) < 90 and xyz[:2] != (0, 0)):
+                fixes[stamp] = None if stamp in fixes else (msg.device_id, xyz)
+        except (ValueError, AssertionError, IndexError, struct.error, SerdeError):
+            continue
+    times = sorted(stamp for stamp, value in fixes.items() if value is not None)
+    anchor = bisect_left(times, anchor_ns)
+    if anchor == len(times):
+        return [], np.empty((0, 3)), None
+    stamp = times[anchor]
+    device_id, origin = fixes[stamp]
+    times = [time for time in times if fixes[time][0] == device_id]
+    llh = np.array([fixes[time][1] for time in times])
+    ecef = np.column_stack(Transformer.from_crs(4979, 4978, always_xy=True).transform(*llh.T))
+    lon, lat = np.deg2rad(origin[:2])
+    east = [-np.sin(lon), np.cos(lon), 0]
+    north = [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
+    down = [-np.cos(lat) * np.cos(lon), -np.cos(lat) * np.sin(lon), -np.sin(lat)]
+    ned = (ecef - ecef[times.index(stamp)]) @ np.array([north, east, down]).T
+    return times, ned, {"longitude_deg": origin[0], "latitude_deg": origin[1], "ellipsoid_height_m": origin[2],
+                        "receiver_utc_ns": str(stamp), "device_id": device_id, "rtk_fixed_samples": len(times)}
+
+
+def gnss_position_at(times, positions, target, max_gap_ns):
+    idx = bisect_left(times, target)
+    if idx < len(times) and target == times[idx]:
+        return positions[idx]
+    if idx in (0, len(times)) or times[idx] - times[idx - 1] > max_gap_ns:
+        return None
+    fraction = (target - times[idx - 1]) / (times[idx] - times[idx - 1])
+    return positions[idx - 1] * (1 - fraction) + positions[idx] * fraction
 
 
 def pose_at(pose_times, poses, target: int, max_gap_ns: int) -> Odometry | None:
@@ -226,6 +310,7 @@ def make_bundle(points, report: dict) -> str:
         for name, (kind, _) in VERTEX_TYPE.fields.items()
     ]
     header = "\n".join(["ply", "format binary_little_endian 1.0", "comment Acoustic returns in metres",
+                        f"comment calibration {report['calibration_status']}", "comment validated_bathymetry false",
                         f"comment frame {report['frame']}", f"element vertex {len(points)}",
                         *properties, "end_header", ""])
     output = io.BytesIO()
@@ -250,11 +335,21 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     if selected > parts[-1].last_ns:
         raise AnalysisError("cloud_window")
     store = review_types()
+    gnss_origin = None
     if settings.mode == "survey":
+        setup = calibration.pose
+        use_gnss = setup.position_source == "gnss_utc"
+        latency_ns = round((setup.acquisition_latency_s or 0) * SECOND)
+        clock_offset_ns = round(setup.sonar_header_to_pose_s * SECOND)
         end = selected + round(settings.duration_s * SECOND)
         images = window_messages(parts, "/sonar_raw", SONAR, selected, end)
-        poses = decode_poses(parts, store, selected - 2 * SECOND, end + 2 * SECOND)
+        first_pose, last_pose = selected - latency_ns - 2 * SECOND, end - latency_ns + 2 * SECOND
+        poses = decode_poses(parts, store, first_pose, last_pose, require_position=not use_gnss)
         pose_times = [pose.sample_ns for pose in poses]
+        if use_gnss:
+            gnss_times, gnss_positions, gnss_origin = decode_gnss_track(
+                parts, store, first_pose, max(last_pose, selected + 2 * SECOND), selected,
+            )
     else:
         images = window_messages(parts, "/sonar_raw", SONAR, selected - SECOND // 2, selected + SECOND // 2)
         nearest = min(images, default=None, key=lambda row: abs(row[2] - selected))
@@ -262,6 +357,8 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
 
     blocks, pings = [], []
     exclusions = {"unreadable_frame": 0, "missing_or_unreliable_pose": 0, "different_pose_origin": 0}
+    if settings.mode == "survey" and use_gnss:
+        exclusions["missing_or_unreliable_gnss"] = 0
     samples = point_count = 0
     reference_reset = None
     for part, row, receipt_ns, payload in images:
@@ -280,12 +377,19 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         if calibration and image.shape != (len(calibration.row_ranges_m), len(calibration.beam_angles_deg)):
             raise AnalysisError("cloud_dimensions")
         if settings.mode == "survey":
-            setup = calibration.pose
-            target = sec * SECOND + nano + round(setup.sonar_header_to_pose_s * SECOND)
+            target = sec * SECOND + nano + clock_offset_ns - latency_ns
             pose = pose_at(pose_times, poses, target, round(setup.max_pose_gap_s * SECOND)) if sec or nano else None
             if pose is None:
                 exclusions["missing_or_unreliable_pose"] += 1
                 continue
+            if use_gnss:
+                # The sonar header and GNSS epoch must both represent UTC for this experimental source.
+                gnss_target = sec * SECOND + nano - latency_ns
+                position = gnss_position_at(gnss_times, gnss_positions, gnss_target, round(setup.max_gnss_gap_s * SECOND))
+                if position is None:
+                    exclusions["missing_or_unreliable_gnss"] += 1
+                    continue
+                pose = Odometry(target, position, pose.body_to_ned, pose.reset_counter)
             if reference_reset is None:
                 reference_reset = pose.reset_counter
             if pose.reset_counter != reference_reset:
@@ -310,24 +414,34 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         pings.append({"part": part, "row": row, "bag_receipt_ns": str(receipt_ns),
                       "sonar_header_ns": str(sec * SECOND + nano), "frame_id": msg.header.frame_id,
                       "encoding": encoding, "count": len(points)})
+        if settings.mode == "survey":
+            pings[-1]["pose_target_ns"] = str(target)
+            if use_gnss:
+                pings[-1]["gnss_target_utc_ns"] = str(gnss_target)
 
     points = np.concatenate(blocks) if blocks else np.empty(0, dtype=VERTEX_TYPE)
     sample = points[np.linspace(0, len(points) - 1, min(len(points), PREVIEW_POINTS), dtype=int)]
     frame = {"index": "sonar_sample_indices", "sonar": "sonar_fan", "survey": "px4_survey_local_enu"}[settings.mode]
+    height_reference = "PX4 odometry origin, local up" if settings.mode == "survey" else None
+    if settings.mode == "survey" and use_gnss:
+        frame = "gnss_utc_local_enu"
+        height_reference = "Local up relative to the RTK-fixed GNSS anchor on the WGS84 ellipsoid"
     report = {
         "recording": recording, "kind": "acoustic_returns", "mode": settings.mode, "frame": frame,
+        "calibration_status": ("verified" if calibration.verified else "experimental") if calibration else "index_only",
+        "validated_bathymetry": False,
         "timestamp_basis": "Original ROS image header and bag receipt timestamps. The ECHO wrapper stamps after reading the RTSP frame.",
-        "units": "m" if calibration else "index", "height_reference": (
-            "PX4 odometry origin, local up" if settings.mode == "survey" else None
-        ),
-        "assumption": "Returns lie in the nominal fan plane. The recording does not resolve out-of-plane angle."
+        "units": "m" if calibration else "index", "height_reference": height_reference,
+        "assumption": f"A fixed out-of-plane angle of {calibration.assumed_elevation_deg:g} degrees is assumed for every return."
         if calibration else "Sample and beam indices with a zero plotting coordinate. Metric calibration is unavailable.",
         "requested": settings.model_dump(exclude={"calibration"}),
-        "calibration": calibration.model_dump() if calibration else None,
+        "calibration": settings.calibration.model_dump(exclude_none=True) if calibration else None,
         "considered_pings": samples, "accepted_pings": len(pings), "pings": pings,
         "rejected_pings": exclusions, "px4_reset_counter": reference_reset,
         "point_count": len(points), "preview_point_count": len(sample),
     }
+    if settings.mode == "survey" and use_gnss:
+        report["gnss_origin"] = gnss_origin
     preview = {key: sample[key].tolist() for key in ("x", "y", "z", "intensity")}
     return {"report": report, "preview": preview,
             "bundle": make_bundle(points, report) if calibration and len(points) else None}

@@ -88,7 +88,7 @@ async function summary(page) {
     await page.locator('#cloud-build').click();
     await finished(page,'#cloud-result');
     await page.waitForFunction(() => document.getElementById('cloud-plot').data?.[0]?.type === 'scatter3d');
-    assert.match(await page.locator('#cloud-note').textContent(), /Metric export requires verified calibration/);
+    assert.match(await page.locator('#cloud-note').textContent(), /Metric export requires a calibration file/);
     assert.equal(await page.locator('#cloud-export').isVisible(), false);
     await page.locator('#cloud-mode').selectOption('survey');
     await page.locator('#cloud-time').fill('0');
@@ -100,6 +100,23 @@ async function summary(page) {
     const cloud = await save(page, '#cloud-export');
     assert.equal(cloud.suggestedFilename(), 'synthetic-returns.zip');
     assert.equal(fs.readFileSync(await cloud.path()).subarray(0, 2).toString(), 'PK');
+
+    const experimental = JSON.parse(fs.readFileSync(path.join(fixtures,'cloud-calibration.json'), 'utf8'));
+    experimental.verified = false;
+    experimental.pose.acquisition_latency_s = 0;
+    experimental.pose.position_source = 'gnss_utc';
+    await page.locator('#cloud-calibration').setInputFiles({
+      name:'experimental.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(experimental))
+    });
+    assert.equal(await page.locator('#cloud-result').isVisible(), false);
+    await page.locator('#cloud-build').click();
+    await page.locator('#cloud-error').waitFor();
+    assert.match(await page.locator('#cloud-error').textContent(), /Allow experimental calibration/);
+    await page.locator('#cloud-experimental').check();
+    await page.locator('#cloud-build').click();
+    await finished(page,'#cloud-result');
+    assert.match(await page.locator('#cloud-note').textContent(), /Experimental acoustic reconstruction/);
+    assert.equal((await save(page, '#cloud-export')).suggestedFilename(), 'synthetic-experimental-returns.zip');
 
     const rows = ['x,y,z'];
     for (let x=0;x<=4;x++) for (let y=0;y<=4;y++) rows.push(`${x},${y},${1+x/10+y/100}`);

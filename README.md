@@ -122,7 +122,9 @@ available. [ROS bag guide](docs/ROSBAG_REVIEW.md)
 
 In the recording review, open **Acoustic point cloud** to rotate an unscaled
 ping preview, or load verified calibration to export a sonar-frame or
-merged survey-local PLY with provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
+merged survey-local PLY with provenance. Enable **Allow experimental
+calibration** to inspect a provisional reconstruction using configurable
+image geometry, out-of-plane angle and acquisition latency. [Point cloud guide](docs/SONAR_CLOUD.md)
 
 ## Calculation and exports
 

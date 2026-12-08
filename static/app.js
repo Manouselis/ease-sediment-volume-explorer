@@ -546,6 +546,7 @@
       if (mode !== 'index') {
         try {
           settings.calibration = JSON.parse(await file.text());
+          settings.allow_experimental = $('cloud-experimental').checked;
         } catch {
           showError('cloud_calibration', {}, true, 'cloud-error');
           return;
@@ -580,7 +581,10 @@
       : report.accepted_pings === 0 ? 'cloudNoAccepted'
       : report.point_count === 0 ? 'cloudNoReturns'
       : report.mode === 'index' ? 'cloudIndexNote' : 'cloudMetricNote';
-    $('cloud-note').textContent = t(note);
+    const experimental = report.calibration_status === 'experimental';
+    $('cloud-note').textContent = experimental
+      ? `${t('cloudExperimentalNote')} ${note === 'cloudMetricNote' ? t('cloudElevationNote').replace('{angle}', fmt(report.calibration.assumed_elevation_deg, 2)) : t(note)}`
+      : t(note);
     $('cloud-result').hidden = false;
     $('cloud-export').hidden = !bundle;
     $('cloud-plot').hidden = !report.point_count;
@@ -626,7 +630,7 @@
     const url = URL.createObjectURL(new Blob([data], {type:'application/zip'}));
     const link = el('a');
     link.href = url;
-    link.download = report.recording + '-returns.zip';
+    link.download = report.recording + (report.calibration_status === 'experimental' ? '-experimental' : '') + '-returns.zip';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

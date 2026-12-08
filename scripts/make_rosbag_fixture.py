@@ -43,7 +43,7 @@ def write_rosbag_fixture(output: Path, *, with_odometry: bool = False) -> list[P
             stamp = EPOCH_NS + split * 2 * 10**9
             gps = dict.fromkeys((field.name for field in fields(gps_cls)), 0)
             gps.update(latitude_deg=52.0 + split * .0001, longitude_deg=5.0, altitude_ellipsoid_m=45.0,
-                       altitude_msl_m=8.0, fix_type=6, timestamp_sample=stamp // 1000)
+                       altitude_msl_m=8.0, fix_type=6, timestamp_sample=stamp // 1000, time_utc_usec=stamp // 1000)
             image = image_cls(header_cls(time_cls(stamp // 10**9, 0), "sonar_link"), 32, 24, "", 0, 0,
                               np.arange(32 * 24, dtype=np.uint8))
             db.executemany("INSERT INTO messages(topic_id, timestamp, data) VALUES (?, ?, ?)", [
