@@ -30,6 +30,7 @@ from shapely.ops import transform as geometry_transform
 from .design_profiles import (CRS as DESIGN_CRS, DATUM as DESIGN_DATUM, DesignReference, DesignSettings,
                               PROFILES, reference_grid, straight_reach)
 from .hydromagic import review_pair
+from .sonar_bed import BedPicker, LOCAL_HEIGHT, recorded_swath
 from .vector import VectorInputError, read_pointz_zip
 
 MAX_POINTS = 100_000
@@ -44,6 +45,19 @@ class AnalysisError(ValueError):
     def __init__(self, code: str, **params):
         self.code, self.params = code, params
         super().__init__(code)
+
+
+class RosBedReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    recording: str = Field(min_length=1, max_length=170)
+    reviewed: Literal[True]
+    origin: dict
+    calibration: dict
+    picker: BedPicker
+    window_s: tuple[float, float] | None = None
+    operator_excluded: int = Field(default=0, ge=0)
+    nap_offset_m: float | None = None
+    nap_control: str = Field(default="", max_length=500)
 
 
 class AnalysisConfig(BaseModel):
@@ -80,6 +94,7 @@ class AnalysisConfig(BaseModel):
     sigma_current: float | None = Field(default=None, ge=0, le=100)
     sigma_reference: float | None = Field(default=None, ge=0, le=100)
     analysis_bounds: tuple[float, float, float, float] | None = None
+    ros_bed: RosBedReview | None = None
 
     @classmethod
     def parse(cls, value: dict) -> "AnalysisConfig":
@@ -96,6 +111,13 @@ class AnalysisConfig(BaseModel):
             raise AnalysisError("invalid_reference", field="reference_note")
         if config.reference_mode in {"constant", "profile"} and config.reference_type != "design":
             raise AnalysisError("invalid_reference", field="reference_mode")
+        if config.ros_bed:
+            tie = config.ros_bed.nap_offset_m is not None
+            expected_datum = DESIGN_DATUM if tie else canonical_datum(LOCAL_HEIGHT)
+            if (not validate_crs(config.crs).equals(validate_crs(DESIGN_CRS)) or config.z_convention != "elevation"
+                    or canonical_datum(config.vertical_datum) != expected_datum or (tie and not config.ros_bed.nap_control.strip())
+                    or config.reference_mode == "file" or (config.reference_mode == "profile" and not tie)):
+                raise AnalysisError("bed_reference_datum")
         if config.reference_mode == "profile":
             if config.design_profile is None:
                 raise AnalysisError("invalid_config", fields=["design_profile"])
@@ -143,6 +165,7 @@ class Points:
     name: str
     native_raster: gu.Raster | None = None
     metadata: dict | None = None
+    sonar_index: np.ndarray | None = None
 
 
 def load_points(path: Path, crs: str, z_convention: str = "elevation", vertical_datum: str | None = None,
@@ -212,6 +235,12 @@ def load_points(path: Path, crs: str, z_convention: str = "elevation", vertical_
                 rows = csv.reader(lines, delimiter=delimiter) if delimiter else (line.split() for line in lines)
                 aliases = {"x": {"x", "easting", "east"}, "y": {"y", "northing", "north"}, "z": {"z", "elevation", "height", "depth"}}
                 header = [v.strip().lower() for v in fields]
+                if "acoustic_returns" in header:
+                    raise AnalysisError("acoustic_returns_only")
+                topology = ("sonar_ping", "sonar_beam", "sonar_elapsed_s")
+                sonar_columns = [header.index(key) for key in topology if key in header]
+                if sonar_columns and len(sonar_columns) != len(topology):
+                    raise AnalysisError("invalid_csv")
                 indices = []
                 for key in ("x", "y", "z"):
                     matches = [i for i, v in enumerate(header) if v in aliases[key]]
@@ -219,16 +248,20 @@ def load_points(path: Path, crs: str, z_convention: str = "elevation", vertical_
                         raise AnalysisError("missing_columns", columns="x, y, z")
                     indices.append(matches[0])
                 points = []
+                indices_ = []
                 for row in rows:
                     if len(points) == MAX_POINTS:
                         raise AnalysisError("too_many_points", limit=MAX_POINTS)
                     points.append([float(row[i]) for i in indices])
+                    if sonar_columns:
+                        p, b, t = (row[i] for i in sonar_columns)
+                        indices_.append((int(p), int(b), float(t)))
                 xyz = np.asarray(points, dtype=float)
         except AnalysisError:
             raise
         except (UnicodeError, ValueError, IndexError, csv.Error) as exc:
             raise AnalysisError("invalid_csv") from exc
-        kind = "xyz_points"
+        kind = "reviewed_ros_bed" if sonar_columns else "xyz_points"
     else:
         raise AnalysisError("unsupported_format")
     if len(xyz) > MAX_POINTS:
@@ -245,7 +278,12 @@ def load_points(path: Path, crs: str, z_convention: str = "elevation", vertical_
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(MIB), b""):
             digest.update(chunk)
-    return Points(xyz, kind, digest.hexdigest(), path.name, raster, metadata)
+    sonar_index = np.asarray(indices_) if kind == "reviewed_ros_bed" else None
+    if sonar_index is not None:
+        if (not np.isfinite(sonar_index).all() or (sonar_index < 0).any()
+                or len(np.unique(sonar_index[:, :2], axis=0)) != len(sonar_index)):
+            raise AnalysisError("invalid_csv")
+    return Points(xyz, kind, digest.hexdigest(), path.name, raster, metadata, sonar_index)
 
 
 def screen_survey_heights(source: Points, sounding_path: Path | None, crs: str,
@@ -480,7 +518,7 @@ def compare_design_profile(source: Points, config: AnalysisConfig, boundary_path
             writer.writerow([*point, t, o, z, point[2] - z] if np.isfinite(z) else [*point, t, o, "", ""])
 
     metadata = design.metadata()
-    metadata["provisional"] |= review is not None
+    metadata["provisional"] |= review is not None or config.ros_bed is not None
     metadata.update(
         input_count=len(source.xyz), compared_count=int(inside.sum()), withheld_count=withheld,
         outside_design_count=int((~inside).sum()), outside_selection_count=int((~selected & use).sum()),
@@ -504,6 +542,8 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     if config.reference_mode == "profile" and survey_path.suffix.lower() not in {".zip", ".csv", ".txt", ".xyz"}:
         raise AnalysisError("profile_points_required")
     source = load_points(survey_path, config.crs, config.z_convention, config.vertical_datum)
+    if (source.sonar_index is not None) != (config.ros_bed is not None) or (config.ros_bed and sounding_path):
+        raise AnalysisError("bed_review_required")
     use, review = screen_survey_heights(source, sounding_path, config.crs, config.z_convention, config.vertical_datum)
     profile = config.design_profile if config.reference_mode == "profile" else None
     track = profile is not None and profile.coverage == "track"
@@ -535,6 +575,8 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
         if requested_boundary.is_empty or requested_boundary.area <= 0:
             raise AnalysisError("insufficient_coverage")
     footprint = bed_surface.footprint
+    if source.sonar_index is not None:
+        footprint = footprint.intersection(recorded_swath(source.xyz, source.sonar_index, accepted, config.max_edge))
     reference_source = None
     reference_surface = None
     if config.reference_mode == "file":
@@ -642,6 +684,8 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     requested_area = float(requested_boundary.area if requested_boundary is not None else box(*bounds).area)
     coverage = min(100.0, 100 * valid_area / requested_area) if requested_area > 0 else 0
     warnings = [{"code": "grid_approximation", "params": {}}, {"code": "edge_limit", "params": {"max_edge": config.max_edge}}]
+    if config.ros_bed:
+        warnings.insert(0, {"code": "ros_bed_scenario", "params": {}})
     warnings.append({"code": {"design": "design_not_sludge", "previous": "previous_not_sludge", "underside": "underside_unverified"}[config.reference_type], "params": {}})
     if duplicate_count:
         warnings.append({"code": "duplicates_aggregated", "params": {"count": duplicate_count}})

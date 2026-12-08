@@ -131,6 +131,51 @@ async function summary(page) {
     assert.match(await page.locator('#cloud-note').textContent(), /Experimental acoustic reconstruction/);
     assert.equal((await save(page, '#cloud-export')).suggestedFilename(), 'synthetic-experimental-returns.zip');
 
+    await page.locator('#rosbag-folder').setInputFiles(path.join(fixtures,'bed-rosbag'));
+    await page.locator('#rosbag-inspect').click();
+    await page.waitForFunction(() => document.getElementById('rosbag-stats').textContent.includes('Decoded sonar frames10'));
+    await page.locator('#bed-settings summary').click();
+    await page.locator('#cloud-time').fill('0');
+    await page.locator('#bed-duration').fill('15');
+    await page.locator('#bed-pick').click();
+    await finished(page,'#bed-result');
+    await page.waitForFunction(() => document.getElementById('bed-overlay').data?.[1]?.x?.length > 0);
+    await page.locator('#bed-reviewed').check();
+    await page.locator('#bed-toggle-beam').click();
+    assert.equal(await page.locator('#bed-reviewed').isChecked(),false);
+    await page.locator('#bed-reviewed').check();
+    const bed = await save(page, '#bed-export');
+    assert.match(fs.readFileSync(await bed.path(),'utf8'), /^x,y,z,sonar_ping,sonar_beam/);
+    await page.locator('#bed-use').click();
+    assert.equal(await page.locator('#vertical-datum').inputValue(), 'ROS bag local up');
+    assert.ok(await page.locator('#reference-mode option[value="profile"]').isDisabled());
+    await page.locator('#reference-elevation').fill('-1');
+    await page.locator('#reference-note').fill('Synthetic flat design in local metres');
+    await page.locator('#cell-size').fill('.1');
+    await page.locator('#run-analysis').click();
+    await finished(page,'#results');
+    const flat = (await summary(page)).summary;
+    assert.equal(flat.source_kind,'reviewed_ros_bed');
+    assert.ok(Math.abs(flat.positive_volume_m3 / flat.valid_area_m2 - .28) < .008);
+
+    await page.locator('#bed-export-fields details summary').click();
+    await page.locator('#bed-nap').fill('1.72');
+    await page.locator('#bed-control').fill('Synthetic height tie and independently known flat bed');
+    assert.equal(await page.locator('#results').isVisible(),false);
+    await page.locator('#bed-reviewed').check();
+    await page.locator('#bed-use').click();
+    await page.locator('#reference-mode').selectOption('profile');
+    await page.locator('#profile-coverage').selectOption('area');
+    await page.locator('#profile-water').fill('1.2');
+    for (const [field, value] of Object.entries({x1:'128410.08',y1:'445806',x2:'128410.08',y2:'445809'})) {
+      await page.locator('#profile-' + field).fill(value);
+    }
+    await page.locator('#run-analysis').click();
+    await finished(page,'#results');
+    const l8 = (await summary(page)).summary;
+    assert.equal(l8.vertical_datum,'NAP');
+    assert.ok(Math.abs(l8.positive_volume_m3 / l8.valid_area_m2 - 1) < .008);
+
     const rows = ['x,y,z'];
     for (let x=0;x<=4;x++) for (let y=0;y<=4;y++) rows.push(`${x},${y},${1+x/10+y/100}`);
     const dataTransfer = await page.evaluateHandle(csv => {
@@ -209,6 +254,8 @@ async function summary(page) {
     await page.locator('#survey-file').setInputFiles(path.join(fixtures,'paired-rd-new.zip'));
     await page.locator('#survey-sounding').setInputFiles(path.join(fixtures,'SNDG00001'));
     await page.locator('#reference-mode').selectOption('profile');
+    await page.locator('#profile-coverage').selectOption('track');
+    await page.locator('#profile-alignment').selectOption('fitted');
     await page.locator('#profile-water').fill('-5.7');
     await page.locator('#crs').fill('EPSG:32631');
     await page.locator('#inspect-survey').click();

@@ -446,3 +446,58 @@ Object.assign(window.EASE_I18N.nl.errors, {
   cloud_window: 'Kies een tijdstip binnen de opname.',
   cloud_size: 'Deze selectie overschrijdt de punt- of pulslimiet. Verkort het venster, verhoog de minimale intensiteit of gebruik minder rijen.',
 });
+
+Object.assign(window.EASE_I18N.en, {
+  cloudExport: 'Download PLY, acoustic returns XYZ and report',
+  bedReview: 'Review candidate bed returns',
+  bedPickerHint: 'Uses the start time above. Search a distance band from the sonar. The defaults target the shallow Volkspark example.',
+  bedNear: 'Near range (m)', bedFar: 'Far range (m)', bedContinuity: 'Maximum change between neighbours (m)',
+  bedPick: 'Find candidate bed returns', bedLoading: 'Finding candidate bed returns…',
+  bedScenario: 'Experimental bed picks. Use the resulting volume as a scenario until independent soundings confirm the bed elevations.',
+  bedCounts: '{kept} of {total} candidates kept · {rejected} beam observations left unpicked',
+  bedPing: 'Review ping', bedOtherPings: 'Other accepted pings', bedOverlay: 'Sonar image with candidate returns',
+  bedExcludePing: 'Exclude ping', bedRestorePing: 'Restore ping',
+  bedExcludeBeam: 'Exclude selected beam', bedRestoreBeam: 'Restore selected beam',
+  bedReviewed: 'I reviewed the selected candidate returns',
+  bedHeightTie: 'Use a surveyed NAP height tie',
+  bedNAP: 'NAP elevation of local zero for this window (m)', bedControl: 'Height tie source and independent depth check',
+  bedTieHelp: 'Use a surveyed tie for this window and a documented independent depth check. Leave blank for a flat scenario in local heights.',
+  bedLocalCoordinates: 'RD New horizontal coordinates and local up. Enter the flat reference in the same local metres.',
+  bedNAPCoordinates: 'The surveyed height tie is added to local up. Select the matching flat NAP elevation or applicable design profile.',
+  bedNoAnchor: 'Review and export in local metres. Volume handoff needs a recorded GNSS anchor.',
+  bedUse: 'Use reviewed bed for analysis', bedExport: 'Download reviewed bed XYZ', bedReport: 'Download bed review report',
+});
+Object.assign(window.EASE_I18N.nl, {
+  cloudExport: 'Download PLY, XYZ van akoestische echo’s en rapport',
+  bedReview: 'Bekijk mogelijke bodemecho’s',
+  bedPickerHint: 'Gebruikt de begintijd hierboven. Zoek in een afstandsvenster vanaf de sonar. De standaardwaarden zijn ingesteld voor het ondiepe Volksparkvoorbeeld.',
+  bedNear: 'Kleinste afstand (m)', bedFar: 'Grootste afstand (m)', bedContinuity: 'Maximaal verschil tussen buren (m)',
+  bedPick: 'Zoek mogelijke bodemecho’s', bedLoading: 'Mogelijke bodemecho’s zoeken…',
+  bedScenario: 'Experimentele bodemselectie. Gebruik het volume als scenario totdat onafhankelijke peilingen de bodemhoogtes bevestigen.',
+  bedCounts: '{kept} van {total} kandidaten behouden · {rejected} bundelwaarnemingen zonder selectie',
+  bedPing: 'Puls bekijken', bedOtherPings: 'Andere geaccepteerde pulsen', bedOverlay: 'Sonarbeeld met mogelijke bodemecho’s',
+  bedExcludePing: 'Puls uitsluiten', bedRestorePing: 'Puls terugzetten',
+  bedExcludeBeam: 'Gekozen bundel uitsluiten', bedRestoreBeam: 'Gekozen bundel terugzetten',
+  bedReviewed: 'Ik heb de geselecteerde mogelijke bodemecho’s beoordeeld',
+  bedHeightTie: 'Gebruik een ingemeten NAP-aansluiting',
+  bedNAP: 'NAP-hoogte van het lokale nulpunt voor dit venster (m)', bedControl: 'Bron NAP-aansluiting en onafhankelijke dieptecontrole',
+  bedTieHelp: 'Gebruik een ingemeten aansluiting voor dit venster en een gedocumenteerde onafhankelijke dieptecontrole. Laat leeg voor een vlak scenario met lokale hoogtes.',
+  bedLocalCoordinates: 'Horizontale RD-coördinaten en lokale hoogte. Voer de vlakke referentie in dezelfde lokale meters in.',
+  bedNAPCoordinates: 'De ingemeten aansluiting wordt bij de lokale hoogte opgeteld. Kies de passende vlakke NAP-hoogte of het geldende ontwerp.',
+  bedNoAnchor: 'Bekijk en exporteer in lokale meters. Voor volumeberekening is een vastgelegd GNSS-nulpunt nodig.',
+  bedUse: 'Gebruik beoordeelde bodem voor analyse', bedExport: 'Download XYZ van beoordeelde bodem', bedReport: 'Download rapport bodembeoordeling',
+});
+Object.assign(window.EASE_I18N.en.errors, {
+  acoustic_returns_only: 'This file contains acoustic returns. Review candidate bed points before calculating a volume.',
+  bed_review_required: 'Use the ROS bag review to send these bed points with their review settings.',
+  bed_reference_datum: 'Match the reference to the reviewed bed heights. A NAP comparison needs a surveyed height tie and its source.',
+  bed_picker_settings: 'Choose a survey window and a far range greater than the near range.',
+});
+Object.assign(window.EASE_I18N.nl.errors, {
+  acoustic_returns_only: 'Dit bestand bevat akoestische echo’s. Beoordeel eerst de mogelijke bodemecho’s voor een volumeberekening.',
+  bed_review_required: 'Gebruik de ROS-bagweergave om deze bodempunten met de beoordelingsinstellingen door te sturen.',
+  bed_reference_datum: 'Laat de referentie aansluiten op de beoordeelde bodemhoogtes. Een NAP-vergelijking vereist een ingemeten aansluiting en bron.',
+  bed_picker_settings: 'Kies een meetvenster en een grootste afstand die groter is dan de kleinste afstand.',
+});
+window.EASE_I18N.en.warningMessages.ros_bed_scenario = window.EASE_I18N.en.bedScenario;
+window.EASE_I18N.nl.warningMessages.ros_bed_scenario = window.EASE_I18N.nl.bedScenario;

@@ -15,6 +15,7 @@ from make_rosbag_fixture import cloud_calibration, write_rosbag_fixture
 output = Path(__file__).resolve().parents[1] / "qa/pages/fixtures"
 output.mkdir(parents=True, exist_ok=True)
 write_rosbag_fixture(output / "rosbag", with_odometry=True)
+write_rosbag_fixture(output / "bed-rosbag", with_odometry=True, image_shape=(404, 256), pose_bracket_ms=12, bed_echoes=True)
 (output / "cloud-calibration.json").write_text(json.dumps(cloud_calibration()))
 with TemporaryDirectory() as folder:
     layer = Path(folder) / "survey.shp"

@@ -13,7 +13,8 @@
     demoNoteAuto: false, resultNoteAuto: false, plotWidth: 0,
     verticalScale: 'auto', cameraRevision: 0, bedPatchFocused: false,
     preview: null, previewView: '3d', previewCameraRevision: 0, analysisBounds: null, inspecting: false,
-    profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0, reviewedBagFiles: [], cloud: null
+    profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0, reviewedBagFiles: [], cloud: null,
+    rosBed: null, preBedCoordinates: null, excludedPings: new Set(), excludedPicks: new Set()
   };
   const t = key => {
     const value = key.split('.').reduce((o, k) => o?.[k], window.EASE_I18N[state.lang]);
@@ -81,12 +82,22 @@
   }
 
   function updateReferenceForm() {
-    const reviewingBag = Boolean(state.rosbag);
+    const reviewingBag = Boolean(state.rosbag && !state.rosBed);
+    const bed = state.rosBed;
+    $('bed-survey-note').hidden = !bed;
+    for (const id of ['crs', 'vertical-datum']) $(id).readOnly = Boolean(bed);
+    $('z-convention').disabled = Boolean(bed);
+    $('reference-type').disabled = Boolean(bed);
+    if (bed) {
+      $('reference-type').value = 'design';
+      if (!bed.nap_control || $('reference-mode').value === 'file') $('reference-mode').value = 'constant';
+    }
     for (const id of ['reference-settings', 'volume-settings', 'calculation-controls']) $(id).hidden = reviewingBag;
     const type = $('reference-type').value;
     $('reference-type-hint').textContent = t(type + 'Hint');
     $('reference-mode').querySelector('[value="constant"]').disabled = type !== 'design';
-    $('reference-mode').querySelector('[value="profile"]').disabled = type !== 'design';
+    $('reference-mode').querySelector('[value="profile"]').disabled = type !== 'design' || Boolean(bed && !bed.nap_control);
+    $('reference-mode').querySelector('[value="file"]').disabled = Boolean(bed);
     $('reference-required-hint').hidden = type === 'design';
     if(type !== 'design') $('reference-mode').value = 'file';
     const mode = $('reference-mode').value;
@@ -101,7 +112,7 @@
     $('profile-endpoints').hidden = $('profile-alignment').value !== 'endpoints';
     $('profile-coverage-hint').textContent = t(area ? 'profileAreaHint' : 'profileTrackHint');
     const preprocess = $('survey-preprocess').checked;
-    $('survey-preprocess').disabled = Boolean(state.demo);
+    $('survey-preprocess').disabled = Boolean(state.demo || bed);
     $('survey-sounding-field').hidden = !preprocess;
     $('survey-nap-label').hidden = !(profile || preprocess) || (track && preprocess);
     $('reference-note').required = !profile;
@@ -155,7 +166,7 @@
     renderError();
   }
   function renderError() {
-    for (const id of ['form-error', 'inspect-error', 'rosbag-error', 'cloud-error']) {
+    for (const id of ['form-error', 'inspect-error', 'rosbag-error', 'cloud-error', 'bed-error']) {
       $(id).hidden = state.error?.target !== id;
       $(id).replaceChildren();
     }
@@ -192,11 +203,12 @@
   function fileAllowed(file, role) {
     return role === 'boundary' ? /\.(geojson|json)$/i.test(file.name) : /\.(csv|txt|xyz|tif|tiff|zip)$/i.test(file.name);
   }
-  function setFile(role, file) {
+  function setFile(role, file, rosBed = null) {
     if (state.busy) return;
     clearError();
     if (role === 'survey') {
-      clearRosbag();
+      if (!rosBed) clearRosbag();
+      state.rosBed = rosBed;
       if (state.files.survey) $('survey-sounding').value = '';
       $('survey-nap-confirmed').checked = false;
       clearPreview();
@@ -299,6 +311,7 @@
       reference_crs: $('reference-crs').value.trim(), reference_vertical_datum: $('reference-datum').value.trim(), reference_units: 'm', reference_z_convention: $('reference-z-convention').value
     };
     if (state.analysisBounds) config.analysis_bounds = state.analysisBounds;
+    if (state.rosBed) config.ros_bed = state.rosBed;
     if (config.reference_mode === 'profile') {
       config.design_profile = {
         code: $('profile-code').value,
@@ -525,6 +538,13 @@
   function clearCloud() {
     const hadWindow = state.cloud?.report.mode === 'survey';
     state.cloud = null;
+    state.excludedPings.clear();
+    state.excludedPicks.clear();
+    invalidateBedReview();
+    $('bed-nap').value = $('bed-control').value = '';
+    $('bed-result').hidden = true;
+    $('bed-ping').replaceChildren();
+    for (const id of ['bed-overlay','bed-review-plot']) if ($(id).data) Plotly.purge($(id));
     $('cloud-result').hidden = true;
     $('cloud-export').hidden = true;
     if (window.Plotly && $('cloud-plot').data) Plotly.purge($('cloud-plot'));
@@ -540,13 +560,14 @@
   function updateCloudControls() {
     const mode = $('cloud-mode').value;
     $('cloud-window-field').hidden = mode !== 'survey';
+    $('bed-settings').hidden = mode !== 'survey';
     $('cloud-calibration-field').hidden = mode === 'index';
     $('cloud-calibration-file-field').hidden = $('cloud-calibration-choice').value !== 'file';
     clearCloud();
     if (state.error?.target === 'cloud-error') clearError();
   }
 
-  async function inspectCloud() {
+  async function inspectCloud(pickBed = false) {
     if (state.busy || !state.reviewedBagFiles.length) return;
     clearCloud();
     clearError();
@@ -557,13 +578,19 @@
       mode, start_s: $('cloud-time').valueAsNumber, duration_s: $('cloud-window').valueAsNumber,
       min_intensity: $('cloud-intensity').valueAsNumber, sample_stride: $('cloud-stride').valueAsNumber
     };
+    if (pickBed) {
+      settings.duration_s = $('bed-duration').valueAsNumber;
+      settings.bed_picker = {near_m:$('bed-near').valueAsNumber, far_m:$('bed-far').valueAsNumber,
+        continuity_m:$('bed-continuity').valueAsNumber, min_intensity:settings.min_intensity};
+    }
     const file = $('cloud-calibration').files[0];
     const calibrationChoice = $('cloud-calibration-choice').value;
     if (mode !== 'index' && calibrationChoice === 'file' && (!file || file.size > 256 * 1024)) {
       return showError('cloud_calibration', {}, true, 'cloud-error');
     }
     $('cloud-fields').disabled = true;
-    $('cloud-build').textContent = t('cloudLoading');
+    const button = $(pickBed ? 'bed-pick' : 'cloud-build');
+    button.textContent = t(pickBed ? 'bedLoading' : 'cloudLoading');
     state.inspecting = true;
     setBusy(true);
     try {
@@ -595,11 +622,16 @@
       state.inspecting = false;
       setBusy(false);
       $('cloud-fields').disabled = false;
-      $('cloud-build').textContent = t('cloudBuild');
+      button.textContent = t(pickBed ? 'bedPick' : 'cloudBuild');
     }
   }
 
   function renderCloud() {
+    if (state.cloud.bed_review) {
+      renderBedReview();
+      renderRosbagTrack();
+      return;
+    }
     const {report, preview, bundle} = state.cloud;
     const rejected = Object.values(report.rejected_pings).reduce((a, b) => a + b, 0);
     $('cloud-summary').textContent = t('cloudCounts')
@@ -679,6 +711,190 @@
     link.download = report.recording + (report.calibration_status === 'experimental' ? '-experimental' : '') + '-returns.zip';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const pickKey = (frame, pick) => `${frame.index}:${pick[0]}`;
+  const pickIncluded = (frame, pick) => !state.excludedPings.has(frame.index) && !state.excludedPicks.has(pickKey(frame, pick));
+
+  function invalidateBedReview() {
+    $('bed-reviewed').checked = false;
+    if (!state.rosBed) return;
+    state.rosBed = null;
+    for (const [id, value] of Object.entries(state.preBedCoordinates)) $(id).value = value;
+    state.preBedCoordinates = null;
+    $('survey-nap-confirmed').checked = false;
+    state.files.survey = null;
+    $('survey-selection').hidden = true;
+    $('run-analysis').disabled = Boolean(state.rosbag || state.busy);
+    clearPreview();
+    resetResults();
+    updateReferenceForm();
+  }
+
+  function updateBedActions() {
+    const review = state.cloud?.bed_review;
+    if (!review) return;
+    const count = review.frames.reduce((sum, frame) => sum + frame.picks.filter(pick => pickIncluded(frame, pick)).length, 0);
+    const origin = state.cloud.report.gnss_origin;
+    const napSupplied = Boolean($('bed-nap').value || $('bed-control').value.trim());
+    const ready = count > 0 && $('bed-reviewed').checked;
+    $('bed-counts').textContent = t('bedCounts').replace('{kept}', fmt(count, 0))
+      .replace('{total}', fmt(review.candidates, 0)).replace('{rejected}', fmt(review.rejected_echoes, 0));
+    $('bed-coordinate-note').textContent = t(!origin ? 'bedNoAnchor' : napSupplied ? 'bedNAPCoordinates' : 'bedLocalCoordinates');
+    $('bed-use').disabled = !ready || !origin;
+    $('bed-export').disabled = $('bed-report').disabled = !ready;
+  }
+
+  function renderBedReview() {
+    const review = state.cloud.bed_review;
+    const last = $('bed-ping').value;
+    const ping = Math.min(Number(last), review.frames.length - 1);
+    $('bed-ping').replaceChildren(...review.frames.map((frame, i) => {
+      const option = el('option', `${fmt(frame.elapsed_s, 3)} s · ${fmt(frame.picks.length, 0)}`);
+      option.value = i;
+      return option;
+    }));
+    $('bed-result').hidden = false;
+    $('bed-ping').disabled = ping < 0;
+    $('bed-toggle-ping').disabled = $('bed-toggle-beam').disabled = $('bed-beam').disabled = ping < 0;
+    $('bed-overlay').hidden = $('bed-review-plot').hidden = ping < 0;
+    if (ping >= 0) {
+      $('bed-ping').value = ping;
+      renderBedPing();
+    }
+    updateBedActions();
+  }
+
+  function renderBedPing() {
+    const frames = state.cloud.bed_review.frames;
+    const frame = frames[Number($('bed-ping').value)];
+    if (!frame) return;
+    const currentBeam = $('bed-beam').value;
+    $('bed-beam').replaceChildren(...frame.picks.map(pick => el('option', String(pick[0]))));
+    if (frame.picks.some(pick => String(pick[0]) === currentBeam)) $('bed-beam').value = currentBeam;
+    $('bed-beam').disabled = $('bed-toggle-beam').disabled = !frame.picks.length || state.excludedPings.has(frame.index);
+    $('bed-toggle-beam').textContent = t(state.excludedPicks.has(`${frame.index}:${$('bed-beam').value}`) ? 'bedRestoreBeam' : 'bedExcludeBeam');
+    $('bed-toggle-ping').textContent = t(state.excludedPings.has(frame.index) ? 'bedRestorePing' : 'bedExcludePing');
+    const bytes = atob(frame.intensity);
+    const values = Array.from({length:frame.preview_rows}, (_, row) => Array.from({length:frame.preview_columns}, (_, col) =>
+      Math.log1p(bytes.charCodeAt(row * frame.preview_columns + col))));
+    const layout = rosbagLayout(t('rosbagBeamIndex'), t('rosbagSampleIndex'));
+    layout.margin.r = 58;
+    if (frame.picks.length) {
+      const rows = frame.picks.map(pick => pick[1]);
+      layout.yaxis.range = [Math.min(frame.rows, Math.max(...rows) + 10), Math.max(0, Math.min(...rows) - 10)];
+    } else layout.yaxis.autorange = 'reversed';
+    const ticks = [0, 8, 24, 80, 255];
+    const graph = $('bed-overlay');
+    Plotly.react(graph, [{type:'heatmap', z:values, dx:frame.column_step, dy:frame.row_step, zmin:0, zmax:Math.log1p(255),
+      colorscale:[[0,'#142d37'],[0.48,'#498f8d'],[1,'#fff0c1']], hoverinfo:'skip', colorbar:{title:{text:t('rosbagIntensity'),side:'right'},
+        thickness:12,tickvals:ticks.map(Math.log1p),ticktext:ticks.map(String)}},
+      {type:'scattergl',mode:'markers', x:frame.picks.map(pick => pick[0]), y:frame.picks.map(pick => pick[1]),
+        customdata:frame.picks.map(pick => pick[2]), marker:{size:6,
+          color:frame.picks.map(pick => pickIncluded(frame, pick) ? '#ff9d47' : '#9daab0')},
+        hovertemplate:`${t('rosbagBeamIndex')} %{x}<br>%{customdata:.3f} m<extra></extra>`}],
+    {...layout,showlegend:false}, {responsive:true,displayModeBar:false}).then(() => {
+      graph.removeAllListeners?.('plotly_click');
+      graph.on?.('plotly_click', event => {
+        const beam = event.points.find(point => point.curveNumber === 1)?.x;
+        if (beam !== undefined && !state.excludedPings.has(frame.index)) toggleBedPick(beam);
+      });
+    });
+    const all = frames.flatMap(item => item === frame ? [] : item.picks.filter(pick => pickIncluded(item, pick)));
+    const stride = Math.max(1, Math.ceil(all.length / 15000));
+    const active = frame.picks.filter(pick => pickIncluded(frame, pick));
+    const shown = all.filter((_, i) => i % stride === 0);
+    const plotPoints = shown.concat(active);
+    const bounds = [3, 4, 5].map(i => {
+      const axis = plotPoints.map(point => point[i]);
+      return axis.length ? [Math.min(...axis), Math.max(...axis)] : [-.05, .05];
+    });
+    const span = Math.max(.1, ...bounds.map(([lo,hi]) => hi-lo));
+    const widths = bounds.map(([lo,hi]) => Math.max(hi-lo + .12*span, .18*span));
+    const axes = Object.fromEntries(['x','y','z'].map((key,i) => {
+      const middle = (bounds[i][0]+bounds[i][1])/2;
+      return [key+'axis',{title:{text:t(['cloudEastM','cloudNorthM','cloudUpM'][i])}, backgroundcolor:'#edf3f2',
+        showbackground:true,gridcolor:'#d8e4e3',range:[middle-widths[i]/2,middle+widths[i]/2],nticks:4}];
+    }));
+    const trace = (picks, color, size, name) => ({type:'scatter3d',mode:'markers',name,
+      x:picks.map(pick => pick[3]),y:picks.map(pick => pick[4]),z:picks.map(pick => pick[5]),marker:{color,size}});
+    Plotly.react($('bed-review-plot'), [trace(shown,'#367f7f',2,t('bedOtherPings')),
+      trace(active,'#b34b21',4,t('bedPing'))], {
+      margin:{l:10,r:10,t:5,b:35},paper_bgcolor:'#fff',font:{size:11,color:'#37545a'},
+      legend:{orientation:'h',y:0,yanchor:'top'}, uirevision:'bed-review',scene:{...axes,aspectmode:'manual',
+        aspectratio:{x:widths[0]/span,y:widths[1]/span,z:widths[2]/span},camera:{eye:{x:1.28,y:-1.55,z:1.34}}}
+    }, {responsive:true,displayModeBar:false});
+  }
+
+  function toggleBedPick(beam) {
+    if (state.busy) return;
+    const frame = state.cloud.bed_review.frames[Number($('bed-ping').value)];
+    const key = `${frame.index}:${beam}`;
+    if (!state.excludedPicks.delete(key)) state.excludedPicks.add(key);
+    invalidateBedReview();
+    renderBedPing();
+    updateBedActions();
+  }
+
+  function reviewedBedData() {
+    if (state.busy || !$('bed-reviewed').checked) return null;
+    clearError();
+    const {report, bed_review: review} = state.cloud;
+    const origin = report.gnss_origin;
+    const nap = $('bed-nap').value.trim() ? $('bed-nap').valueAsNumber : null;
+    const control = $('bed-control').value.trim();
+    if ((nap !== null || control) && (!origin || !Number.isFinite(nap) || !control)) {
+      showError('bed_reference_datum', {}, true, 'bed-error');
+      return null;
+    }
+    const points = [];
+    review.frames.forEach(frame => frame.picks.forEach((pick, i) => {
+      if (!pickIncluded(frame, pick)) return;
+      const xy = origin ? frame.rd_xy[i] : pick.slice(3, 5);
+      points.push([...xy, pick[5] + (nap ?? 0), frame.index, pick[0], frame.elapsed_s, pick[1], pick[2]]);
+    }));
+    const stem = report.recording + '-reviewed-bed';
+    const header = 'x,y,z,sonar_ping,sonar_beam,sonar_elapsed_s,sample_index,range_m';
+    const file = new File([[header,...points.map(point => point.join(','))].join('\n') + '\n'], stem + '.csv', {type:'text/csv'});
+    const provenance = {recording:report.recording, reviewed:true, origin,
+      calibration:report.calibration, picker:report.requested.bed_picker, nap_offset_m:nap, nap_control:control,
+      window_s:[report.requested.start_s, report.requested.duration_s], operator_excluded:review.candidates-points.length};
+    return {file, points, provenance, report, stem, datum:nap === null ? 'ROS bag local up' : 'NAP'};
+  }
+
+  function downloadBed(format) {
+    const data = reviewedBedData();
+    if (!data) return;
+    const {file, points, provenance, report, stem, datum} = data;
+    const blob = format === 'csv' ? file : new Blob([JSON.stringify({kind:'reviewed_ros_bed', experimental:true,
+      coordinate_system:provenance.origin ? 'EPSG:28992' : report.frame, vertical_datum:datum, accepted_points:points.length,
+      excluded_pings:[...state.excludedPings], excluded_picks:[...state.excludedPicks], recording_report:report,
+      ping_review:state.cloud.bed_review.frames.map(frame => ({ping:frame.index, elapsed_s:frame.elapsed_s,
+        unpicked:frame.unpicked, operator_excluded:frame.picks.filter(pick => !pickIncluded(frame,pick)).map(pick => ({
+          beam_index:pick[0], sample_index:pick[1], range_m:pick[2]}))})),
+      ...provenance}, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = el('a'); link.href = url; link.download = stem + '.' + format; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function useReviewedBed() {
+    const data = reviewedBedData();
+    if (!data?.provenance.origin) return;
+    if (data.points.length < 3) return showError('too_few_points', {}, true, 'bed-error');
+    if (!state.rosBed) state.preBedCoordinates = Object.fromEntries(['crs','vertical-datum','z-convention'].map(id => [id, $(id).value]));
+    $('crs').value = 'EPSG:28992';
+    $('vertical-datum').value = data.datum;
+    $('z-convention').value = 'elevation';
+    $('survey-preprocess').checked = false;
+    $('reference-type').value = 'design';
+    $('reference-mode').value = 'constant';
+    $('reference-elevation').value = '';
+    $('reference-note').value = '';
+    setFile('survey', data.file, data.provenance);
+    $('survey-nap-confirmed').checked = data.datum === 'NAP';
+    $('run-analysis').disabled = false;
+    $('reference-mode').focus();
   }
 
   function appendSurveyPreprocessing(form, errorTarget) {
@@ -855,7 +1071,7 @@
 
   async function runAnalysis(event) {
     event.preventDefault();
-    if (state.busy || state.rosbag) return;
+    if (state.busy || (state.rosbag && !state.rosBed)) return;
     clearError();
     const config = getConfig();
     const profile = config.design_profile;
@@ -907,7 +1123,8 @@
   function setBusy(busy) {
     state.busy = busy;
     $('setup-fields').disabled = busy;
-    $('run-analysis').disabled = busy || Boolean(state.rosbag);
+    $('run-analysis').disabled = busy || Boolean(state.rosbag && !state.rosBed);
+    $('bed-export-fields').disabled = busy;
     updateRunLabel();
     updateInspectLabel();
     $('processing-overlay').querySelector('strong').textContent=t(state.inspecting ? 'inspectRunning' : 'running');
@@ -1048,7 +1265,7 @@
     $('metric-below').textContent = fmt(Math.abs(s.negative_volume_m3));
     $('metric-area').textContent = fmt(s.valid_area_m2, 0);
     $('metric-coverage').textContent = fmt(s.coverage_percent);
-    $('result-interpretation').textContent = t(s.reference_type + 'Result');
+    $('result-interpretation').textContent = t(s.source_kind === 'reviewed_ros_bed' ? 'bedScenario' : s.reference_type + 'Result');
     $('result-reference-note').textContent = state.resultNoteAuto
       ? demoNote({reference_elevation: r.provenance.configuration.reference_elevation, vertical_datum: s.vertical_datum})
       : s.reference_note;
@@ -1296,8 +1513,29 @@
   $('rosbag-upload-bed').addEventListener('click', () => $('survey-file').click());
   $('cloud-fields').addEventListener('change', updateCloudControls);
   $('cloud-use-frame').addEventListener('click', setCloudTime);
-  $('cloud-build').addEventListener('click', inspectCloud);
+  $('cloud-build').addEventListener('click', () => inspectCloud());
+  $('bed-pick').addEventListener('click', () => inspectCloud(true));
   $('cloud-export').addEventListener('click', exportCloud);
+  $('bed-ping').addEventListener('change', renderBedPing);
+  $('bed-beam').addEventListener('change', () => {
+    const frame = state.cloud.bed_review.frames[Number($('bed-ping').value)];
+    $('bed-toggle-beam').textContent = t(state.excludedPicks.has(`${frame.index}:${$('bed-beam').value}`) ? 'bedRestoreBeam' : 'bedExcludeBeam');
+  });
+  $('bed-toggle-beam').addEventListener('click', () => toggleBedPick(Number($('bed-beam').value)));
+  $('bed-toggle-ping').addEventListener('click', () => {
+    if (state.busy) return;
+    const id = state.cloud.bed_review.frames[Number($('bed-ping').value)].index;
+    if (!state.excludedPings.delete(id)) state.excludedPings.add(id);
+    invalidateBedReview(); renderBedPing(); updateBedActions();
+  });
+  for (const id of ['bed-nap','bed-control']) $(id).addEventListener('input', () => { invalidateBedReview(); updateBedActions(); });
+  $('bed-reviewed').addEventListener('change', () => {
+    if (!$('bed-reviewed').checked) invalidateBedReview();
+    updateBedActions();
+  });
+  $('bed-use').addEventListener('click', useReviewedBed);
+  $('bed-export').addEventListener('click', () => downloadBed('csv'));
+  $('bed-report').addEventListener('click', () => downloadBed('json'));
   document.querySelectorAll('[data-preview-view]').forEach(button => button.addEventListener('click', () => {
     state.previewView = button.dataset.previewView;
     renderPreviewPlot();

@@ -30,6 +30,7 @@
             <section class="form-section"><h3><span class="step-number">01</span><span data-i18n="stepData"></span></h3>
               <div class="dropzone" id="survey-drop"><input type="file" id="survey-file" accept=".csv,.txt,.xyz,.tif,.tiff,.zip" class="file-input" data-i18n-aria="surveyUpload"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5"/></svg><strong data-i18n="surveyUpload"></strong><span data-i18n="browse"></span></div>
               <div class="file-selection" id="survey-selection" hidden><span id="survey-name"></span><button type="button" data-remove="survey" data-i18n="remove"></button></div>
+              <p class="preview-height-note" id="bed-survey-note" data-i18n="bedScenario" hidden></p>
               <p class="field-hint" data-i18n="supported"></p>
               <div class="field"><label for="crs" data-i18n="crs"></label><input id="crs" name="crs" value="EPSG:28992" spellcheck="false" required><p class="field-hint" data-i18n="crsHint"></p></div>
               <div class="field"><label for="vertical-datum" data-i18n="datum"></label><input id="vertical-datum" name="vertical_datum" value="NAP" data-i18n-placeholder="datumPlaceholder" required><p class="field-hint" data-i18n="datumHint"></p></div>
@@ -184,6 +185,19 @@
                 <button type="button" class="button button-demo" id="cloud-build" data-i18n="cloudBuild"></button>
                 <button type="button" class="button button-demo" id="cloud-use-frame" data-i18n="cloudUseFrame"></button>
               </div>
+              <details id="bed-settings" class="advanced-settings" hidden>
+                <summary data-i18n="bedReview"></summary>
+                <div class="advanced-content">
+                  <p class="field-hint" data-i18n="bedPickerHint"></p>
+                  <div class="area-fields">
+                    <div class="field"><label for="bed-duration" data-i18n="cloudWindow"></label><input id="bed-duration" type="number" min="0.01" max="30" step="any" value="6"></div>
+                    <div class="field"><label for="bed-near" data-i18n="bedNear"></label><input id="bed-near" type="number" min="0" step="any" value="0.08"></div>
+                    <div class="field"><label for="bed-far" data-i18n="bedFar"></label><input id="bed-far" type="number" min="0.01" step="any" value="0.60"></div>
+                    <div class="field"><label for="bed-continuity" data-i18n="bedContinuity"></label><input id="bed-continuity" type="number" min="0.01" max="2" step="any" value="0.08"></div>
+                  </div>
+                  <button type="button" class="button button-demo" id="bed-pick" data-i18n="bedPick"></button>
+                </div>
+              </details>
             </fieldset>
             <div id="cloud-error" class="form-error" role="alert" hidden></div>
             <section id="cloud-result" hidden>
@@ -195,6 +209,39 @@
               <div class="rosbag-actions">
                 <button type="button" class="button button-demo" id="cloud-export" data-i18n="cloudExport" hidden></button>
               </div>
+            </section>
+            <section id="bed-result" hidden>
+              <h4 data-i18n="bedReview"></h4>
+              <p class="preview-height-note" data-i18n="bedScenario"></p>
+              <p class="field-hint" id="bed-counts" role="status"></p>
+              <div class="field"><label for="bed-ping" data-i18n="bedPing"></label><select id="bed-ping"></select></div>
+              <div class="rosbag-plots">
+                <div class="rosbag-plot" id="bed-overlay" role="img" data-i18n-aria="bedOverlay"></div>
+                <div class="rosbag-plot" id="bed-review-plot" role="img" data-i18n-aria="bedReview"></div>
+              </div>
+              <div class="rosbag-actions">
+                <button type="button" class="button button-demo" id="bed-toggle-ping"></button>
+                <div class="field"><label for="bed-beam" data-i18n="rosbagBeamIndex"></label><select id="bed-beam"></select></div>
+                <button type="button" class="button button-demo" id="bed-toggle-beam"></button>
+              </div>
+              <fieldset class="fieldset-reset" id="bed-export-fields">
+                <label class="profile-check"><input id="bed-reviewed" type="checkbox"><span data-i18n="bedReviewed"></span></label>
+                <details class="advanced-settings">
+                  <summary data-i18n="bedHeightTie"></summary>
+                  <div class="advanced-content">
+                    <div class="field"><label for="bed-nap" data-i18n="bedNAP"></label><input id="bed-nap" type="number" step="any"></div>
+                    <div class="field"><label for="bed-control" data-i18n="bedControl"></label><input id="bed-control" maxlength="500"></div>
+                    <p class="field-hint" data-i18n="bedTieHelp"></p>
+                  </div>
+                </details>
+                <p class="field-hint" id="bed-coordinate-note"></p>
+                <div id="bed-error" class="form-error" role="alert" hidden></div>
+                <div class="rosbag-actions">
+                  <button type="button" class="button button-demo" id="bed-use" data-i18n="bedUse"></button>
+                  <button type="button" class="button button-demo" id="bed-export" data-i18n="bedExport"></button>
+                  <button type="button" class="button button-demo" id="bed-report" data-i18n="bedReport"></button>
+                </div>
+              </fieldset>
             </section>
           </details>
           <div class="detail-heading rosbag-actions">

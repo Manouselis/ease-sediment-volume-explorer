@@ -64,7 +64,7 @@ For the ECHO ROS wrapper, the image header is assigned after the video read. The
 
 ## Export and command line
 
-The binary little-endian PLY contains x, y, z, range in metres, zero-based beam and sample indices, original uint8 intensity and exact original header seconds and nanoseconds. The sidecar includes the recording, source part and SQLite row IDs, bag receipt and sonar header stamps, calibration, assumptions and rejected-ping counts.
+The binary little-endian PLY contains x, y, z, range in metres, zero-based beam and sample indices, original uint8 intensity and exact original header seconds and nanoseconds. The same ZIP includes `acoustic_returns_xyz.csv` with the original XYZ columns in metres. Its marker column tells the survey importer these rows are acoustic echoes. The sidecar includes the recording, source part and SQLite row IDs, bag receipt and sonar header stamps, calibration, assumptions and rejected-ping counts. To turn selected returns into a survey, use [bed review](SONAR_BED_REVIEW.md).
 
 From the repo root, after ./setup.sh:
 

@@ -124,7 +124,14 @@ In **Acoustic point cloud**, choose a frame in metres to use the built-in
 experimental EASE Sonoptix ECHO calibration or load a custom JSON file.
 A merged window shows the accepted boat positions over the returns and
 highlights the time window on the full GPS track. Download the PLY with its
-calibration and provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
+acoustic returns XYZ and provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
+
+Open **Review candidate bed returns** to pick echoes across a selected window,
+check them against the sonar image, and exclude unwanted beams or pings. Send
+the reviewed picks directly to the volume calculator. Choose a flat scenario
+in local heights, or supply a surveyed NAP tie to use a documented design
+profile. The result uses the supported swath and remains experimental until
+independent depths confirm the picks. [Bed review guide](docs/SONAR_BED_REVIEW.md)
 
 ## Calculation and exports
 

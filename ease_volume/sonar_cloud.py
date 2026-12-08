@@ -19,11 +19,13 @@ from rosbags.serde import SerdeError
 from scipy.spatial.transform import Rotation, Slerp
 
 from .core import AnalysisError
-from .rosbag import GPS, MAX_IMAGE_BYTES, ODOMETRY, SONAR, frame_array, open_part, recording_order, review_types
+from .rosbag import GPS, MAX_IMAGE_BYTES, ODOMETRY, SONAR, frame_array, open_part, recording_order, review_types, sample_frame
+from .sonar_bed import BedPicker, continuous_echoes, ned_basis, pick_echoes, project_rd_new
 
 SECOND = 10**9
 MAX_PINGS = 128
 MAX_POINTS = 250_000
+MAX_BED_PINGS = 160
 PREVIEW_POINTS = 15_000
 Vector = tuple[float, float, float]
 
@@ -71,12 +73,13 @@ class CloudCalibration(CloudModel):
 class CloudRequest(CloudModel):
     mode: Literal["index", "sonar", "survey"] = "index"
     start_s: float = Field(ge=0, le=86400)
-    duration_s: float = Field(default=1, gt=0, le=10)
+    duration_s: float = Field(default=1, gt=0, le=30)
     min_intensity: int = Field(default=8, ge=0, le=255)
     sample_stride: int = Field(default=1, ge=1, le=64)
     allow_experimental: StrictBool = False
     calibration_preset: Literal["ease_echo_6m"] | None = None
     calibration: CloudCalibration | None = None
+    bed_picker: BedPicker | None = None
 
 
 @dataclass(frozen=True)
@@ -275,11 +278,7 @@ def decode_gnss_track(parts, store, first, last, anchor_ns):
     times = [time for time in times if fixes[time][0] == device_id]
     llh = np.array([fixes[time][1] for time in times])
     ecef = np.column_stack(Transformer.from_crs(4979, 4978, always_xy=True).transform(*llh.T))
-    lon, lat = np.deg2rad(origin[:2])
-    east = [-np.sin(lon), np.cos(lon), 0]
-    north = [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
-    down = [-np.cos(lat) * np.cos(lon), -np.cos(lat) * np.sin(lon), -np.sin(lat)]
-    ned = (ecef - ecef[times.index(stamp)]) @ np.array([north, east, down]).T
+    ned = (ecef - ecef[times.index(stamp)]) @ ned_basis(*origin[:2]).T
     return times, ned, {"longitude_deg": origin[0], "latitude_deg": origin[1], "ellipsoid_height_m": origin[2],
                         "receiver_utc_ns": str(stamp), "device_id": device_id, "rtk_fixed_samples": len(times)}
 
@@ -332,6 +331,10 @@ def make_bundle(points, report: dict) -> str:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr("returns.ply", header.encode("ascii") + points.tobytes())
+        xyz = io.StringIO()
+        np.savetxt(xyz, np.column_stack([points[axis] for axis in "xyz"]), delimiter=",",
+                   header="x,y,z,acoustic_returns", comments="", fmt="%.9g,%.9g,%.9g,acoustic_return")
+        bundle.writestr("acoustic_returns_xyz.csv", xyz.getvalue())
         bundle.writestr("provenance.json", json.dumps(report, indent=2, allow_nan=False) + "\n")
     return base64.b64encode(output.getvalue()).decode("ascii")
 
@@ -353,6 +356,11 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
             raise AnalysisError("cloud_calibration")
         requested_calibration = ease_echo_calibration(recording)
     calibration = require_calibration(settings, recording, requested_calibration)
+    picker = settings.bed_picker
+    if picker is None and settings.duration_s > 10:
+        raise AnalysisError("cloud_window")
+    if picker and (settings.mode != "survey" or picker.near_m >= picker.far_m):
+        raise AnalysisError("bed_picker_settings")
     selected = start + round(settings.start_s * SECOND)
     if selected > parts[-1].last_ns:
         raise AnalysisError("cloud_window")
@@ -377,7 +385,8 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
         nearest = min(images, default=None, key=lambda row: abs(row[2] - selected))
         images = [nearest] if nearest is not None else []
 
-    blocks, pings = [], []
+    blocks, pings, picked = [], [], []
+    ranges_table = np.asarray(calibration.row_ranges_m) if picker else None
     exclusions = {"unreadable_frame": 0, "missing_or_unreliable_pose": 0, "different_pose_origin": 0}
     if settings.mode == "survey" and use_gnss:
         exclusions["missing_or_unreliable_gnss"] = 0
@@ -385,7 +394,7 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     reference_reset = None
     for part, row, receipt_ns, payload in images:
         samples += 1
-        if samples > MAX_PINGS:
+        if samples > (MAX_BED_PINGS if picker else MAX_PINGS):
             raise AnalysisError("cloud_size")
         try:
             if payload is None:
@@ -419,6 +428,14 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
             if pose.reset_counter != reference_reset:
                 exclusions["different_pose_origin"] += 1
                 continue
+
+        if picker:
+            elapsed = (receipt_ns - start) / SECOND
+            picked.append((sample_frame(image, msg, samples - 1, elapsed), pose,
+                           pick_echoes(image, ranges_table, picker)))
+            pings.append({"part": part, "row": row, "sonar_header_ns": str(sec * SECOND + nano),
+                          "bag_receipt_ns": str(receipt_ns), "pose_target_ns": str(target)})
+            continue
 
         stride = settings.sample_stride
         selected_rows, beams = np.nonzero(image[::stride] >= settings.min_intensity)
@@ -469,6 +486,33 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     }
     if settings.mode == "survey" and use_gnss:
         report["gnss_origin"] = gnss_origin
+    if picker:
+        return {"report": report | {"kind": "candidate_bed_returns"},
+                "bed_review": review_echoes(picked, calibration, gnss_origin, picker)}
     preview = {key: sample[key].tolist() for key in ("x", "y", "z", "intensity")}
     return {"report": report, "preview": preview,
             "bundle": make_bundle(points, report) if calibration and len(points) else None}
+
+
+def review_echoes(picked, calibration, gnss_origin, picker):
+    if not picked:
+        return {"frames": [], "candidates": 0, "rejected_echoes": 0}
+    frames, poses, rows = zip(*picked)
+    rows = np.stack(rows)
+    ranges = np.asarray(calibration.row_ranges_m)
+    keep = continuous_echoes(rows, ranges, [frame["index"] for frame in frames],
+                             [frame["elapsed_s"] for frame in frames], picker.continuity_m)
+    for frame, pose, row, mask in zip(frames, poses, rows, keep):
+        beams = np.flatnonzero(mask)
+        points, distance = return_coordinates(row[beams], beams, calibration)
+        enu = survey_coordinates(points, pose, calibration.pose)
+        frame["picks"] = np.column_stack((beams, row[beams], distance, enu)).tolist()
+        frame["rd_xy"] = []
+        frame["unpicked"] = {"weak_or_ambiguous_peak": int((row < 0).sum()),
+                             "failed_continuity": int(((row >= 0) & ~mask).sum())}
+    if gnss_origin and keep.any():
+        all_enu = np.asarray([pick[3:] for frame in frames for pick in frame["picks"]])
+        projected = iter(project_rd_new(all_enu, gnss_origin).tolist())
+        for frame in frames:
+            frame["rd_xy"] = [next(projected) for _ in frame["picks"]]
+    return {"frames": frames, "candidates": int(keep.sum()), "rejected_echoes": int(keep.size - keep.sum())}
