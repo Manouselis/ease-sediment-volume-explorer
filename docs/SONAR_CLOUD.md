@@ -1,6 +1,6 @@
 # ROS bag acoustic point clouds
 
-Open **Review a ROS bag recording**, select one bag folder and inspect it. Expand **Acoustic point cloud**. Use the selected frame time or enter seconds from the first recorded message. **Sample and beam indices** displays the closest ping within half a second. It needs no calibration and has no metric export.
+Under **Review a ROS bag recording**, select one bag folder and inspect it. **Acoustic point cloud** opens with **Local survey window, metres** and a six-second window selected. Use **Use selected frame time** or enter seconds from the first recorded message. **Sample and beam indices** displays the closest ping within half a second. It needs no calibration and has no metric export.
 
 **Sonar fan, metres** produces one calibrated ping. **Local survey window, metres** combines pings from the requested interval, up to 10 seconds. The default **EASE Sonoptix ECHO · 6 m (experimental)** preset uses the intended sonar settings and measured EASE mounting offsets. Choose **Use a calibration JSON file** whenever the sonar settings, mounting or timing differ. Each export contains a binary PLY and provenance JSON. Colour uses a fixed logarithmic scale to reveal faint echoes. Hover to read original intensity. Adjust minimum intensity or the sample row stride to manage density.
 

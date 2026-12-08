@@ -71,7 +71,7 @@ async function summary(page) {
     assert.equal(await page.locator('input[type=password]').count(), 0);
     await screenshot(page,'direct-upload.png');
 
-    await page.locator('#rosbag-controls summary').click();
+    assert.equal(await page.locator('#rosbag-controls').evaluate(details => details.open), true);
     await page.locator('#rosbag-folder').setInputFiles(path.join(fixtures,'rosbag'));
     await page.locator('#rosbag-inspect').click();
     await finished(page,'#rosbag-review');
@@ -83,7 +83,10 @@ async function summary(page) {
     const report = JSON.parse(fs.readFileSync(await review.path(), 'utf8'));
     assert.deepEqual(report.parts.map(part => part.file), ['synthetic_0.db3','synthetic_1.db3']);
     assert.equal(report.volume_available, false);
-    await page.locator('#cloud-controls > summary').click();
+    assert.equal(await page.locator('#cloud-controls').evaluate(details => details.open), true);
+    assert.equal(await page.locator('#cloud-mode').inputValue(), 'survey');
+    assert.equal(await page.locator('#cloud-window').inputValue(), '6');
+    await page.locator('#cloud-mode').selectOption('index');
     await page.locator('#cloud-use-frame').click();
     await page.locator('#cloud-build').click();
     await finished(page,'#cloud-result');
@@ -92,7 +95,6 @@ async function summary(page) {
     assert.equal(await page.locator('#cloud-export').isVisible(), false);
     await page.locator('#cloud-mode').selectOption('survey');
     await page.locator('#cloud-time').fill('0');
-    await page.locator('#cloud-window').fill('3');
     assert.equal(await page.locator('#cloud-experimental').isChecked(), true);
     assert.equal(await page.locator('#cloud-calibration-choice').inputValue(), 'ease_echo_6m');
     await page.locator('#cloud-build').click();
@@ -108,7 +110,7 @@ async function summary(page) {
     assert.equal(fs.readFileSync(await cloud.path()).subarray(0, 2).toString(), 'PK');
     await page.waitForFunction(() => document.getElementById('cloud-plot').data?.[1]?.x.length === 2);
     await page.waitForFunction(() => document.getElementById('rosbag-track').data?.[1]?.x.length === 2);
-    assert.match(await page.locator('#cloud-window-summary').textContent(), /0 to 3 s into the recording/);
+    assert.match(await page.locator('#cloud-window-summary').textContent(), /0 to 6 s into the recording/);
 
     const experimental = JSON.parse(fs.readFileSync(path.join(fixtures,'cloud-calibration.json'), 'utf8'));
     experimental.verified = false;

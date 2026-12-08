@@ -393,8 +393,6 @@
       state.rosbagFrame = 0;
       state.reviewedBagFiles = [...state.rosbagFiles];
       clearCloud();
-      $('cloud-controls').open = false;
-      $('cloud-mode').value = 'index';
       $('cloud-calibration-choice').value = 'ease_echo_6m';
       $('cloud-calibration').value = '';
       setCloudTime();
