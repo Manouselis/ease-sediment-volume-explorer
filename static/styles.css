@@ -29,3 +29,11 @@
 #profile-chart{height:390px;width:100%}
 #profile-result .export-links{margin-top:10px}
 @media(max-width:620px){#profile-chart{height:320px}}
+
+.rosbag-plot{height:clamp(280px,38vh,450px);width:100%;margin-top:8px}
+.rosbag-plots{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.rosbag-actions{display:flex;flex-wrap:wrap;gap:12px}
+.rosbag-actions .button{width:auto}
+@media(max-width:1100px){.rosbag-plots{grid-template-columns:minmax(0,1fr)}}
+#rosbag-error{margin:8px 0 0}
+#rosbag-review .detail-heading h4{font-size:14px;color:var(--ink)}

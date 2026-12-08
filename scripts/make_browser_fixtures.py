@@ -9,9 +9,11 @@ import rasterio
 from pyproj import CRS
 from rasterio.transform import from_origin
 from shapely.geometry import Point
+from make_rosbag_fixture import write_rosbag_fixture
 
 output = Path(__file__).resolve().parents[1] / "qa/pages/fixtures"
 output.mkdir(parents=True, exist_ok=True)
+write_rosbag_fixture(output / "rosbag")
 with TemporaryDirectory() as folder:
     layer = Path(folder) / "survey.shp"
     points = [Point(x, y, -2.0) for x in range(5) for y in range(5)]

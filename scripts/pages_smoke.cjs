@@ -71,6 +71,19 @@ async function summary(page) {
     assert.equal(await page.locator('input[type=password]').count(), 0);
     await screenshot(page,'direct-upload.png');
 
+    await page.locator('#rosbag-controls summary').click();
+    await page.locator('#rosbag-folder').setInputFiles(path.join(fixtures,'rosbag'));
+    await page.locator('#rosbag-inspect').click();
+    await finished(page,'#rosbag-review');
+    await page.waitForFunction(() => document.getElementById('rosbag-image').data?.[0]?.type === 'heatmap');
+    assert.match(await page.locator('#rosbag-stats').textContent(), /Decoded sonar frames2/);
+    assert.equal(await page.locator('#run-analysis').isDisabled(), true);
+    await page.locator('#rosbag-frame').selectOption({index:1});
+    const review = await save(page, '#rosbag-export');
+    const report = JSON.parse(fs.readFileSync(await review.path(), 'utf8'));
+    assert.deepEqual(report.parts.map(part => part.file), ['synthetic_0.db3','synthetic_1.db3']);
+    assert.equal(report.volume_available, false);
+
     const rows = ['x,y,z'];
     for (let x=0;x<=4;x++) for (let y=0;y<=4;y++) rows.push(`${x},${y},${1+x/10+y/100}`);
     const dataTransfer = await page.evaluateHandle(csv => {
@@ -81,6 +94,7 @@ async function summary(page) {
     await page.locator('#survey-drop').dispatchEvent('drop',{dataTransfer});
     await dataTransfer.dispose();
     assert.equal(await page.locator('#survey-name').textContent(),'synthetic-survey.csv');
+    assert.equal(await page.locator('#rosbag-review').isVisible(), false);
     await page.locator('#inspect-survey').click();
     await finished(page,'#survey-preview');
 

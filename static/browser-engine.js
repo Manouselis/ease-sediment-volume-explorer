@@ -39,7 +39,10 @@
     const fields = {};
     const files = {};
     for (const [name, value] of options.body ?? []) {
-      if (value instanceof File) files[name] = value;
+      if (value instanceof File) {
+        const key = name === 'recording' ? 'recording-' + Object.keys(files).length : name;
+        files[key] = value;
+      }
       else fields[name] = value;
     }
     if (!worker) {

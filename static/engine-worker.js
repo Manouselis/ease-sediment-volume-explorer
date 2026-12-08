@@ -22,11 +22,18 @@ async function initialize() {
 
 async function handle({id, path, fields, files}) {
   try {
+    const review = path === '/api/rosbag/inspect';
+    const filenames = Object.values(files).map(file => file.name);
+    if (review && (new Set(filenames).size !== filenames.length || filenames.some(name =>
+      name !== 'metadata.yaml' && !/^[A-Za-z0-9._-]{1,160}_\d{1,2}\.db3$/.test(name)))) {
+      self.postMessage({id, status:422, body:{error:{code:'rosbag_files'}}});
+      return;
+    }
     engine ??= initialize();
     const {python, dispatch} = await engine;
     if (Object.values(files).some(file => /\.zip$/i.test(file.name))) await python.loadPackage('fiona');
     self.postMessage({id, ready:true});
-    const blobs = Object.entries(files).map(([name, file]) => ({name, data:file}));
+    const blobs = Object.entries(files).map(([name, file]) => ({name:review ? file.name : name, data:file}));
     const names = Object.fromEntries(Object.entries(files).map(([role, file]) => [role, file.name]));
     if (blobs.length) python.FS.mount(python.FS.filesystems.WORKERFS, {blobs}, '/incoming');
     try {

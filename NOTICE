@@ -10,3 +10,8 @@ The locally bundled Plotly.js browser library retains its MIT license header
 and permission notice in static/plotly-LICENSE.txt.
 Rijkswaterstaat example data are CC0-1.0; source and conversion are documented
 in docs/REAL_DATA.md. Dependency packages retain their respective licenses.
+
+The public PX4 message definitions used by the ROS bag reviewer come from
+https://github.com/PX4/px4_msgs at 86d8239e962f6939e05c3737784f60c02fa884db.
+The PX4 Development Team copyright and BSD 3-Clause licence are retained
+in ease_volume/px4/LICENSE.

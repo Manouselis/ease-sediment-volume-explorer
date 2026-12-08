@@ -30,6 +30,11 @@ def dispatch(path: str, fields_json: str, files_json: str) -> str:
     fields = json.loads(fields_json)
     names = json.loads(files_json)
     try:
+        if path == "/api/rosbag/inspect":
+            from .rosbag import inspect_recording
+
+            report = inspect_recording([Path("/incoming") / name for name in names.values()])
+            return json.dumps({"status": 200, "body": report}, allow_nan=False, separators=(",", ":"))
         with ExitStack() as files:
             uploads = {
                 role: UploadFile(files.enter_context((Path("/incoming") / role).open("rb")),

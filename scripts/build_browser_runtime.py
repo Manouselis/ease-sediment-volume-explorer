@@ -73,6 +73,8 @@ def build_browser_runtime(explorer: Path, root: Path, source: str):
     with zipfile.ZipFile(engine / "source.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in sorted((root / "ease_volume").glob("*.py")):
             bundle.write(path, path.relative_to(root))
+        for path in sorted((root / "ease_volume/px4").iterdir()):
+            bundle.write(path, path.relative_to(root))
         for name in ("demo_current.csv", "demo_reference.csv", "demo_boundary.geojson", "demo_metadata.json"):
             bundle.write(root / "data" / name, f"data/{name}")
         for name in ("LICENSE", "NOTICE", "static/index.html"):
@@ -84,7 +86,8 @@ def build_browser_runtime(explorer: Path, root: Path, source: str):
         for name in ("LICENSE", "NOTICE"):
             if (vendor / name).is_file():
                 bundle.write(vendor / name, f"geoutils/{name}")
-        for name in ("pykrige", "rioxarray", "python-multipart"):
+        # Only the pure Python CDR/type modules are used from rosbags.
+        for name in ("pykrige", "rioxarray", "python-multipart", "rosbags", "ruamel-yaml"):
             library = distribution(name)
             for path in library.files or ():
                 if ".." not in path.parts and (path.suffix == ".py" or path.name in {"LICENSE", "LICENSE.txt", "METADATA"}):

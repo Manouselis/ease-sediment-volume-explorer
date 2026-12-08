@@ -42,8 +42,25 @@
               <label class="profile-check" id="survey-nap-label" hidden><input id="survey-nap-confirmed" type="checkbox"><span data-i18n="profileNAPConfirmed"></span></label>
               <button type="button" id="inspect-survey" class="button button-demo inspect-button" data-i18n="inspectSurvey"></button><p class="field-hint" data-i18n="inspectHint"></p>
               <div id="inspect-error" class="form-error" role="alert" hidden></div>
+              <details id="rosbag-controls" class="advanced-settings" hidden>
+                <summary data-i18n="rosbagTitle"></summary>
+                <div class="advanced-content">
+                  <p class="field-hint" data-i18n="rosbagInputHint"></p>
+                  <div class="field">
+                    <label for="rosbag-folder" data-i18n="rosbagFolder"></label>
+                    <input type="file" id="rosbag-folder" webkitdirectory multiple>
+                  </div>
+                  <div class="field">
+                    <label for="rosbag-files" data-i18n="rosbagFiles"></label>
+                    <input type="file" id="rosbag-files" accept=".db3,.yaml" multiple>
+                  </div>
+                  <p id="rosbag-selection" class="field-hint" role="status"></p>
+                  <button type="button" class="button button-demo" id="rosbag-inspect" data-i18n="rosbagInspect"></button>
+                  <div id="rosbag-error" class="form-error" role="alert" hidden></div>
+                </div>
+              </details>
             </section>
-            <section class="form-section"><h3><span class="step-number">02</span><span data-i18n="stepReference"></span></h3>
+            <section class="form-section" id="reference-settings"><h3><span class="step-number">02</span><span data-i18n="stepReference"></span></h3>
               <div class="field"><label for="reference-type" data-i18n="refType"></label><select id="reference-type"><option value="design" data-i18n="design"></option><option value="previous" data-i18n="previous"></option><option value="underside" data-i18n="underside"></option></select><p class="field-hint ref-interpretation" id="reference-type-hint"></p></div>
               <div class="field"><label for="reference-mode" data-i18n="refMode"></label><select id="reference-mode"><option value="profile" data-i18n="profileMode" selected></option><option value="constant" data-i18n="constant"></option><option value="file" data-i18n="file"></option></select><p class="field-hint" id="reference-required-hint" hidden data-i18n="referenceRequiresFile"></p></div>
               <div id="constant-fields" hidden><div class="field"><label for="reference-elevation" data-i18n="refElevation"></label><div class="unit-input"><input id="reference-elevation" type="number" value="-6.5" step="0.1"><span>m</span></div><p class="field-hint" data-i18n="refElevationHint"></p></div></div>
@@ -96,13 +113,33 @@
               </div>
             </fieldset>
           </fieldset>
-          <div class="run-block"><div id="form-error" class="form-error" role="alert" hidden></div><button type="submit" class="button button-primary" id="run-analysis"><span id="run-icon" aria-hidden="true">↗</span><span id="run-label" data-i18n="run"></span></button><p id="run-privacy" class="field-hint" data-i18n="runHint"></p></div>
+          <div class="run-block" id="calculation-controls"><div id="form-error" class="form-error" role="alert" hidden></div><button type="submit" class="button button-primary" id="run-analysis"><span id="run-icon" aria-hidden="true">↗</span><span id="run-label" data-i18n="run"></span></button><p id="run-privacy" class="field-hint" data-i18n="runHint"></p></div>
         </form>
         <div class="echo-note"><span class="info-icon" aria-hidden="true">i</span><details><summary data-i18n="echoTitle"></summary><p data-i18n="echoText"></p></details></div>
       </aside>
       <section class="workspace" data-i18n-aria="workspace">
         <div class="workspace-header"><h2 data-i18n="workspace"></h2><span class="workspace-status" id="workspace-status"><span></span><span id="status-text" data-i18n="ready"></span></span></div>
         <div id="stale-note" class="stale-note" role="status" hidden data-i18n="stale"></div>
+        <section id="rosbag-review" class="detail-card survey-preview" hidden>
+          <div class="detail-heading"><h3 data-i18n="rosbagTitle"></h3><p id="rosbag-name"></p></div>
+          <dl id="rosbag-stats" class="quality-grid"></dl>
+          <p class="preview-height-note" data-i18n="rosbagNoVolume"></p>
+          <div class="rosbag-plots">
+          <div class="detail-heading" id="rosbag-track-panel" hidden>
+            <h4 data-i18n="rosbagTrack"></h4><p data-i18n="rosbagTrackHint"></p>
+            <div class="rosbag-plot" id="rosbag-track" role="img" data-i18n-aria="rosbagTrack"></div>
+          </div>
+          <div class="detail-heading" id="rosbag-frame-panel" hidden>
+            <div class="field"><label for="rosbag-frame" data-i18n="rosbagFrame"></label><select id="rosbag-frame"></select></div>
+            <div class="rosbag-plot" id="rosbag-image" role="img" data-i18n-aria="rosbagFrame"></div>
+            <p data-i18n="rosbagImageHint"></p>
+          </div>
+          </div>
+          <div class="detail-heading rosbag-actions">
+            <button type="button" class="button button-demo" id="rosbag-export" data-i18n="rosbagDownload"></button>
+            <button type="button" class="button button-demo" id="rosbag-upload-bed" data-i18n="rosbagUploadBed"></button>
+          </div>
+        </section>
         <section id="survey-preview" class="detail-card survey-preview" hidden>
           <div class="detail-heading"><h3 data-i18n="previewTitle"></h3><p data-i18n="previewIntro"></p></div>
           <dl id="preview-stats" class="quality-grid"></dl>

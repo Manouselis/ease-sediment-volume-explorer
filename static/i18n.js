@@ -314,3 +314,56 @@ window.EASE_I18N.en.warningMessages.profile_provisional = window.EASE_I18N.en.pr
 window.EASE_I18N.nl.warningMessages.profile_provisional = window.EASE_I18N.nl.profileProvisional;
 window.EASE_I18N.en.warningMessages.survey_heights_screened = 'The calculation used the survey points retained by the SND height check.';
 window.EASE_I18N.nl.warningMessages.survey_heights_screened = 'De berekening gebruikt de meetpunten die na de SND-hoogtecontrole zijn behouden.';
+
+Object.assign(window.EASE_I18N.en, {
+  rosbagTitle: 'Review a ROS bag recording',
+  rosbagInputHint: 'Choose one recording folder, or select all its numbered .db3 files and metadata.yaml together.',
+  rosbagFolder: 'Recording folder',
+  rosbagFiles: 'Recording files',
+  rosbagSelected: 'Files selected: {count}',
+  rosbagInspect: 'Inspect recording',
+  rosbagLoading: 'Reading recording…',
+  rosbagUploadBed: 'Upload calibrated bed survey',
+  rosbagNoVolume: 'This recording review shows sonar intensity and boat positions. Volume calculation requires calibrated bed elevations and a matching reference.',
+  rosbagTrack: 'Boat GPS track',
+  rosbagTrackHint: 'RD New (EPSG:28992). The points show receiver positions with a reported fix.',
+  rosbagFrame: 'Sonar frame',
+  rosbagImageHint: 'Indices start at zero. A fixed logarithmic colour scale makes faint echoes visible. Hover for the recorded intensity.',
+  rosbagBeamIndex: 'Beam index', rosbagSampleIndex: 'Sample index', rosbagIntensity: 'Intensity',
+  rosbagParts: 'Recording parts', rosbagDuration: 'Recorded duration', rosbagFrames: 'Decoded sonar frames',
+  rosbagGPS: 'Usable GPS fixes', rosbagRejected: 'Excluded messages',
+  rosbagGap: 'Largest split gap', rosbagDownload: 'Download review report',
+});
+Object.assign(window.EASE_I18N.nl, {
+  rosbagTitle: 'ROS-bagopname bekijken',
+  rosbagInputHint: 'Kies één opnamemap of selecteer alle genummerde .db3-bestanden en metadata.yaml samen.',
+  rosbagFolder: 'Opnamemap',
+  rosbagFiles: 'Opnamebestanden',
+  rosbagSelected: 'Geselecteerde bestanden: {count}',
+  rosbagInspect: 'Bekijk opname',
+  rosbagLoading: 'Opname lezen…',
+  rosbagUploadBed: 'Upload gekalibreerde bodemmeting',
+  rosbagNoVolume: 'Dit overzicht toont sonarintensiteit en bootposities. Voor een volume zijn gekalibreerde bodemhoogtes en een passende referentie nodig.',
+  rosbagTrack: 'GPS-traject van de boot',
+  rosbagTrackHint: 'RD New (EPSG:28992). De punten tonen ontvangerposities met een gerapporteerde fix.',
+  rosbagFrame: 'Sonarbeeld',
+  rosbagImageHint: 'De indices beginnen bij nul. Een vaste logaritmische kleurschaal maakt zwakke echo’s zichtbaar. Beweeg over het beeld voor de gemeten intensiteit.',
+  rosbagBeamIndex: 'Bundelindex', rosbagSampleIndex: 'Monsterindex', rosbagIntensity: 'Intensiteit',
+  rosbagParts: 'Opnamedelen', rosbagDuration: 'Opnameduur', rosbagFrames: 'Gedecodeerde sonarbeelden',
+  rosbagGPS: 'Bruikbare GPS-posities', rosbagRejected: 'Uitgesloten berichten',
+  rosbagGap: 'Grootste gat tussen delen', rosbagDownload: 'Download opnamerapport',
+});
+Object.assign(window.EASE_I18N.en.errors, {
+  rosbag_files: 'Select all numbered .db3 files from one recording and optionally its metadata.yaml.',
+  rosbag_limit: 'The local reviewer accepts up to 32 parts and 1 GiB per recording.',
+  rosbag_metadata: 'The metadata is invalid or does not match the selected files and message count.',
+  rosbag_storage: 'Use a completed, uncompressed ROS 2 Humble SQLite3 recording.',
+  rosbag_sequence: 'Select one recording with all parts, starting at part 0 in chronological order.',
+});
+Object.assign(window.EASE_I18N.nl.errors, {
+  rosbag_files: 'Selecteer alle genummerde .db3-bestanden van één opname en eventueel metadata.yaml.',
+  rosbag_limit: 'De lokale app accepteert maximaal 32 delen en 1 GiB per opname.',
+  rosbag_metadata: 'De metadata is ongeldig of komt niet overeen met de bestanden en het aantal berichten.',
+  rosbag_storage: 'Gebruik een afgeronde, ongecomprimeerde ROS 2 Humble SQLite3-opname.',
+  rosbag_sequence: 'Selecteer één complete opname met alle delen vanaf deel 0 in chronologische volgorde.',
+});

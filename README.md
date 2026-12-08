@@ -4,7 +4,7 @@
 
 An English/Dutch prototype for comparing a measured waterbed with a declared reference. It accepts corrected XYZ, single-band GeoTIFF or a zipped 3D point shapefile, flags potential outliers, offers bounded linear TIN or experimental Ordinary Kriging surfaces, calculates separate volumes above/below the reference, and exports the calculation. Survey inspection also works without a reference or a volume calculation.
 
-**A design comparison is potential dredging volume. It does not identify sludge, its composition, or its actual underside.** The Sonoptix ECHO raw-to-bathymetry interface remains unverified.
+**A design comparison estimates potential dredging volume.** Sediment thickness requires a measured sediment underside. EASE can review split ROS bags containing Sonoptix ECHO images and navigation data. Volume calculations use calibrated bed measurements.
 
 Open the [web explorer](https://manouselis.github.io/ease-sediment-volume-explorer/explore/) to drop in a survey, choose a reference, and tune TIN or Kriging. The same interface is available locally. See the [deployment guide](docs/DEPLOYMENT.md) for browser builds, dependencies and releases.
 
@@ -112,6 +112,14 @@ Limits: 100 MiB per survey file, 25 MiB per reference, boundary or SND file, 100
 
 In **Measured waterbed**, use **Preprocess survey with Hydromagic SND** to pair an original survey export with its matching sounding file. Inspection and analysis exclude points whose height correction is missing. Confirm the retained NAP elevations before estimating volume. [Hydromagic export review](docs/HYDROMAGIC_REVIEW.md)
 
+## ROS bag review
+
+Expand **Review a ROS bag recording**, choose one ROS 2 Humble SQLite3
+recording folder and click **Inspect recording**. Review the sonar frames,
+GPS track and split gaps, then download the JSON report. Use the existing
+XYZ upload when calibrated bed elevations and a matching reference are
+available. [ROS bag guide](docs/ROSBAG_REVIEW.md)
+
 ## Calculation and exports
 
 See [ALGORITHMS.md](docs/ALGORITHMS.md) for the exact processing, equation, filtering and numerical limitations.
@@ -148,7 +156,7 @@ The optional Playwright smoke test checks the running browser interface: `node s
 
 The app replaces the **downstream surface comparison** part of an eligible Hydromagic/FME workflow. Hydromagic documents [XYZ/GeoTIFF matrix exports](https://www.eye4software.com/hydromagic/documentation/manual/post-processing/export-matrix/). Export corrected, reviewed elevations, preserve the CRS/datum record, add an XYZ header if needed, and upload here. FME can also deliver matching XYZ/GeoTIFF and a boundary. Neither application has been installed or tested in this environment, and native ECHO support is not established.
 
-[Sonoptix ECHO](https://sonoptix.com/specifications) is forward-looking imaging sonar. Integration would first need documented frame decoding and calibrated bed detection/reconstruction, sufficient angular geometry, sound-speed handling, synchronized position/attitude, offsets and a traceable vertical reference. Validate the resulting XYZ against independent survey controls before using it for volume. This MVP implements none of those raw-sensor steps. It also does not classify sediment, measure density, fit CUBE, read CAD/canal sections, provide constrained breaklines, or calculate a defensible volume confidence interval.
+[Sonoptix ECHO](https://sonoptix.com/specifications) is forward-looking imaging sonar. The reviewer decodes recorded return intensity and navigation for inspection. Bed reconstruction still requires calibrated bed detection, enough angular geometry, sound-speed handling, synchronised position and attitude, offsets and a traceable vertical reference. Validate resulting XYZ against independent survey controls before calculating a volume. This MVP does not classify sediment, measure density, fit CUBE, read CAD/canal sections, provide constrained breaklines, or calculate a defensible volume confidence interval.
 
 This is a focused implementation for the 25-hour assignment scope. Remaining project effort should prioritize obtaining confirmed design elevations and alignment and one independently checked XYZ survey, then comparing outputs over identical coverage with the existing workflow.
 

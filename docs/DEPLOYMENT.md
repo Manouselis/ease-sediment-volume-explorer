@@ -20,7 +20,7 @@ Open [the preview](http://127.0.0.1:8790/ease-sediment-volume-explorer/). Run `p
 
 The Pages build packages Pyodide 314.0.8, the required libraries from its locked release, the pinned GeoUtils source and the shared EASE code. The worker uses the same validation, TIN, PyKrige, design profiles, volume integration and export handlers as the local app. It uses Fiona to read PointZ, and writes lossless LZW GeoTIFFs. Tifffile handles Deflate-compressed data when the browser build of Rasterio cannot decode it. Use the native app for GeoTIFFs that require unsupported codecs or when browser memory limits prevent a run.
 
-The Chromium smoke test starts with the direct upload form, runs TIN and Kriging in the worker, reads PointZ and a compressed masked GeoTIFF, screens a matching SND, and checks exports. The source data is public or synthetic. The protected FastAPI container remains available for separate native deployments through `deploy/Dockerfile`.
+The Chromium smoke test starts with the direct upload form, reviews a synthetic split ROS bag, runs TIN and Kriging in the worker, reads PointZ and a compressed masked GeoTIFF, screens a matching SND, and checks exports. The source data is public or synthetic. ROS bag parts are read from browser file handles in the worker. Source recordings stay on the device. The protected FastAPI container remains available for separate native deployments through `deploy/Dockerfile`.
 
 ## Automatic releases
 

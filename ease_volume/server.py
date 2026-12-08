@@ -114,6 +114,28 @@ def inspect_upload(survey: UploadFile | None = File(None), crs: str = Form("EPSG
         return inspect_survey(path, crs, z_convention, vertical_datum, save_sounding(sounding, Path(folder)))
 
 
+@app.post("/api/rosbag/inspect")
+def inspect_rosbag_upload(recording: list[UploadFile] = File(...)):
+    from .rosbag import MAX_BYTES, MAX_METADATA_BYTES, MAX_PARTS, PART_NAME, inspect_recording
+
+    names = [entry.filename or "" for entry in recording]
+    if (len(names) > MAX_PARTS + 1 or len(names) != len(set(names))
+            or any(name != "metadata.yaml" and not PART_NAME.fullmatch(name) for name in names)):
+        raise AnalysisError("rosbag_files")
+    if sum(entry.size for entry in recording) > MAX_BYTES:
+        raise AnalysisError("rosbag_limit")
+    with tempfile.TemporaryDirectory(prefix="ease-rosbag-") as directory:
+        paths = []
+        for entry, name in zip(recording, names):
+            if name == "metadata.yaml" and entry.size > MAX_METADATA_BYTES:
+                raise AnalysisError("rosbag_metadata")
+            path = Path(directory) / name
+            with path.open("wb") as target:
+                shutil.copyfileobj(entry.file, target, length=MIB)
+            paths.append(path)
+        return inspect_recording(paths)
+
+
 @app.post("/api/analyze")
 def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(False), survey: UploadFile | None = File(None),
                  reference: UploadFile | None = File(None), boundary: UploadFile | None = File(None),

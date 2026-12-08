@@ -13,7 +13,7 @@
     demoNoteAuto: false, resultNoteAuto: false, plotWidth: 0,
     verticalScale: 'auto', cameraRevision: 0, bedPatchFocused: false,
     preview: null, previewView: '3d', previewCameraRevision: 0, analysisBounds: null, inspecting: false,
-    profileView: '3d'
+    profileView: '3d', rosbag: null, rosbagFiles: [], rosbagFrame: 0
   };
   const t = key => {
     const value = key.split('.').reduce((o, k) => o?.[k], window.EASE_I18N[state.lang]);
@@ -73,11 +73,15 @@
     refreshDemoNote();
     renderDemo();
     renderError();
+    renderRosbagSelection();
+    if (state.rosbag) renderRosbagReview();
     if (state.preview) renderPreview();
     if (state.result) renderResults();
   }
 
   function updateReferenceForm() {
+    const reviewingBag = Boolean(state.rosbag);
+    for (const id of ['reference-settings', 'volume-settings', 'calculation-controls']) $(id).hidden = reviewingBag;
     const type = $('reference-type').value;
     $('reference-type-hint').textContent = t(type + 'Hint');
     $('reference-mode').querySelector('[value="constant"]').disabled = type !== 'design';
@@ -137,7 +141,7 @@
     $('profile-result').hidden = true;
     if (window.Plotly && $('profile-chart').data) Plotly.purge($('profile-chart'));
     $('chart-empty').hidden = false;
-    $('analysis-chart-card').hidden = Boolean(state.preview);
+    $('analysis-chart-card').hidden = Boolean(state.preview || state.rosbag);
     $('status-text').textContent = t('ready');
     $('workspace-status').className = 'workspace-status';
     // No old export URL remains exposed after input changes.
@@ -150,7 +154,7 @@
     renderError();
   }
   function renderError() {
-    for (const id of ['form-error', 'inspect-error']) {
+    for (const id of ['form-error', 'inspect-error', 'rosbag-error']) {
       $(id).hidden = state.error?.target !== id;
       $(id).replaceChildren();
     }
@@ -190,6 +194,7 @@
     if (state.busy) return;
     clearError();
     if (role === 'survey') {
+      clearRosbag();
       if (state.files.survey) $('survey-sounding').value = '';
       $('survey-nap-confirmed').checked = false;
       clearPreview();
@@ -236,6 +241,7 @@
       const payload = await response.json();
       if (savedMethod && state.files.survey) return;
       const data = savedMethod ? payload.metadata : payload;
+      clearRosbag();
       state.demo = data;
       state.files.survey = null;
       $('survey-file').value = ''; $('survey-selection').hidden = true;
@@ -334,6 +340,156 @@
     $('analysis-chart-card').hidden = false;
     $('clear-preview-area').hidden = true;
     if (window.Plotly) Plotly.purge($('survey-preview-chart'));
+  }
+
+  function clearRosbag() {
+    if (!state.rosbag && !state.rosbagFiles.length) return;
+    state.rosbag = null;
+    state.rosbagFiles = [];
+    $('rosbag-folder').value = $('rosbag-files').value = '';
+    $('rosbag-review').hidden = true;
+    $('run-analysis').disabled = state.busy;
+    if (window.Plotly) {
+      Plotly.purge($('rosbag-track'));
+      Plotly.purge($('rosbag-image'));
+    }
+    renderRosbagSelection();
+    updateReferenceForm();
+  }
+
+  function renderRosbagSelection() {
+    const files = state.rosbagFiles;
+    $('rosbag-selection').textContent = files.length
+      ? t('rosbagSelected').replace('{count}', fmt(files.length, 0)) : '';
+    $('rosbag-inspect').disabled = !files.length;
+  }
+
+  async function inspectRosbag() {
+    if (state.busy || !state.rosbagFiles.length) return;
+    clearError();
+    if (state.rosbagFiles.reduce((sum, file) => sum + file.size, 0) > 1024 * mib) {
+      showError('rosbag_limit', {}, true, 'rosbag-error');
+      return;
+    }
+    const form = new FormData();
+    state.rosbagFiles.forEach(file => form.append('recording', file, file.name));
+    state.inspecting = true;
+    setBusy(true);
+    $('rosbag-inspect').textContent = t('rosbagLoading');
+    const started = Date.now();
+    try {
+      const response = await apiFetch('/api/rosbag/inspect', {method:'POST', body:form});
+      const report = await response.json();
+      if (!response.ok) {
+        showError(report.error?.code || 'processing_failed', report.error?.params || {}, true, 'rosbag-error');
+        return;
+      }
+      report.local_request_elapsed_s = (Date.now() - started) / 1000;
+      state.rosbag = report;
+      state.rosbagFrame = 0;
+      state.demo = null;
+      state.files.survey = null;
+      $('survey-file').value = $('survey-sounding').value = '';
+      $('survey-selection').hidden = true;
+      $('survey-preprocess').checked = $('survey-nap-confirmed').checked = false;
+      if (state.demoNoteAuto) {
+        $('reference-mode').value = 'profile';
+        $('reference-note').value = '';
+        state.demoNoteAuto = false;
+      }
+      clearPreview();
+      resetResults(false);
+      updateReferenceForm();
+      renderDemo();
+      renderRosbagReview();
+      if ($('rosbag-review').getBoundingClientRect().top >= window.innerHeight) $('rosbag-review').scrollIntoView();
+    } catch {
+      showError(browserFetch ? 'browserEngineError' : 'networkError', {}, false, 'rosbag-error');
+    } finally {
+      state.inspecting = false;
+      setBusy(false);
+      $('rosbag-inspect').textContent = t('rosbagInspect');
+    }
+  }
+
+  function rosbagLayout(xTitle, yTitle) {
+    return {
+      margin:{l:65,r:22,t:12,b:47}, paper_bgcolor:'#fff', plot_bgcolor:'#f8faf9',
+      font:{size:12,color:'#37545a'}, separators:state.lang === 'nl' ? ',.' : '.,',
+      xaxis:{title:{text:xTitle},zeroline:false},
+      yaxis:{title:{text:yTitle},zeroline:false}
+    };
+  }
+
+  function renderRosbagFrame() {
+    const frame = state.rosbag.frames[state.rosbagFrame];
+    if (!frame) return;
+    const bytes = atob(frame.intensity);
+    const width = frame.preview_columns;
+    const rows = Array.from({length:frame.preview_rows}, (_, row) =>
+      Array.from({length:width}, (_, col) => bytes.charCodeAt(row * width + col)));
+    const layout = rosbagLayout(t('rosbagBeamIndex'), t('rosbagSampleIndex'));
+    layout.yaxis.autorange = 'reversed';
+    layout.margin.r = 66;
+    const intensityTicks = [0, 2, 10, 50, 255];
+    Plotly.react($('rosbag-image'), [{
+      type:'heatmap', z:rows.map(row => row.map(Math.log1p)), customdata:rows,
+      x0:0, dx:frame.column_step, y0:0, dy:frame.row_step,
+      zmin:0, zmax:Math.log1p(255), colorscale:[[0,'#142d37'],[0.48,'#498f8d'],[1,'#fff0c1']],
+      colorbar:{title:{text:t('rosbagIntensity'),side:'right'},thickness:12,len:0.91,
+        tickvals:intensityTicks.map(Math.log1p),ticktext:intensityTicks.map(String)},
+      hovertemplate:`${t('rosbagBeamIndex')} %{x}<br>${t('rosbagSampleIndex')} %{y}<br>${t('rosbagIntensity')} %{customdata}<extra></extra>`
+    }], layout, {responsive:true,displayModeBar:false});
+  }
+
+  function renderRosbagReview() {
+    const report = state.rosbag;
+    $('rosbag-review').hidden = false;
+    $('rosbag-name').textContent = `${report.recording} · ${report.storage}`;
+    const track = report.boat_track;
+    const rejected = report.exclusions.reduce((count, row) => count + row.count, 0);
+    const fields = [
+      ['rosbagParts', fmt(report.parts.length, 0)], ['rosbagDuration', `${fmt(report.duration_s)} s`],
+      ['rosbagFrames', fmt(report.decoded_counts['/sonar_raw'] ?? 0, 0)],
+      ['rosbagGPS', fmt(track?.count ?? 0, 0)],
+      ['rosbagRejected', fmt(rejected, 0)],
+      ['rosbagGap', `${fmt(Math.max(0, ...report.split_gaps_s) * 1000, 2)} ms`]
+    ];
+    $('rosbag-stats').replaceChildren(...fields.map(([label, value]) => {
+      const cell = el('div', undefined, 'quality-item');
+      cell.append(el('dt', t(label)), el('dd', value));
+      return cell;
+    }));
+    $('rosbag-track-panel').hidden = !track;
+    if (track) {
+      const layout = rosbagLayout(t('xAxis') + ' (m)', t('yAxis') + ' (m)');
+      layout.yaxis.scaleanchor = 'x';
+      layout.xaxis.tickformat = layout.yaxis.tickformat = '.0f';
+      Plotly.react($('rosbag-track'), [{
+        type:'scattergl', mode:'markers', x:track.x, y:track.y, customdata:track.elapsed_s,
+        marker:{color:'#277970',size:5,opacity:.65},
+        hovertemplate:`%{x:.2f} m · %{y:.2f} m<br>%{customdata:.2f} s<extra></extra>`
+      }], layout, {responsive:true,displayModeBar:false});
+    }
+    $('rosbag-frame-panel').hidden = !report.frames.length;
+    if (report.frames.length) {
+      $('rosbag-frame').replaceChildren(...report.frames.map((frame, i) => {
+        const option = el('option', `${fmt(frame.elapsed_s, 2)} s · ${frame.columns} × ${frame.rows}`);
+        option.value = i;
+        return option;
+      }));
+      $('rosbag-frame').value = state.rosbagFrame;
+      renderRosbagFrame();
+    }
+  }
+
+  function exportRosbagReview() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state.rosbag, null, 2)], {type:'application/json'}));
+    const download = el('a');
+    download.href = url;
+    download.download = state.rosbag.recording + '-review.json';
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function appendSurveyPreprocessing(form, errorTarget) {
@@ -510,7 +666,7 @@
 
   async function runAnalysis(event) {
     event.preventDefault();
-    if (state.busy) return;
+    if (state.busy || state.rosbag) return;
     clearError();
     const config = getConfig();
     const profile = config.design_profile;
@@ -562,7 +718,7 @@
   function setBusy(busy) {
     state.busy = busy;
     $('setup-fields').disabled = busy;
-    $('run-analysis').disabled = busy;
+    $('run-analysis').disabled = busy || Boolean(state.rosbag);
     updateRunLabel();
     updateInspectLabel();
     $('processing-overlay').querySelector('strong').textContent=t(state.inspecting ? 'inspectRunning' : 'running');
@@ -932,6 +1088,23 @@
   $('remove-boundary').addEventListener('click', () => { $('boundary-file').value=''; setFile('boundary',null); });
   $('load-demo').addEventListener('click',() => loadDemo());
   $('inspect-survey').addEventListener('click',inspectSurvey);
+  $('rosbag-controls').hidden = !browserFetch && !['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+  for (const id of ['rosbag-folder', 'rosbag-files']) {
+    $(id).addEventListener('change', event => {
+      clearError();
+      state.rosbagFiles = Array.from(event.target.files).filter(file =>
+        id === 'rosbag-files' || file.name === 'metadata.yaml' || file.name.endsWith('.db3'));
+      $(id === 'rosbag-folder' ? 'rosbag-files' : 'rosbag-folder').value = '';
+      renderRosbagSelection();
+    });
+  }
+  $('rosbag-inspect').addEventListener('click', inspectRosbag);
+  $('rosbag-frame').addEventListener('change', event => {
+    state.rosbagFrame = Number(event.target.value);
+    renderRosbagFrame();
+  });
+  $('rosbag-export').addEventListener('click', exportRosbagReview);
+  $('rosbag-upload-bed').addEventListener('click', () => $('survey-file').click());
   document.querySelectorAll('[data-preview-view]').forEach(button => button.addEventListener('click', () => {
     state.previewView = button.dataset.previewView;
     renderPreviewPlot();
