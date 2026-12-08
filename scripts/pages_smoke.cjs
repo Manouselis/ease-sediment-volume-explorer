@@ -88,11 +88,17 @@ async function summary(page) {
     await page.locator('#cloud-build').click();
     await finished(page,'#cloud-result');
     await page.waitForFunction(() => document.getElementById('cloud-plot').data?.[0]?.type === 'scatter3d');
-    assert.match(await page.locator('#cloud-note').textContent(), /Metric export requires a calibration file/);
+    assert.match(await page.locator('#cloud-note').textContent(), /Choose a frame in metres/);
     assert.equal(await page.locator('#cloud-export').isVisible(), false);
     await page.locator('#cloud-mode').selectOption('survey');
     await page.locator('#cloud-time').fill('0');
     await page.locator('#cloud-window').fill('3');
+    assert.equal(await page.locator('#cloud-experimental').isChecked(), true);
+    assert.equal(await page.locator('#cloud-calibration-choice').inputValue(), 'ease_echo_6m');
+    await page.locator('#cloud-build').click();
+    await page.locator('#cloud-error').waitFor();
+    assert.match(await page.locator('#cloud-error').textContent(), /404-row × 256-column/);
+    await page.locator('#cloud-calibration-choice').selectOption('file');
     await page.locator('#cloud-calibration').setInputFiles(path.join(fixtures,'cloud-calibration.json'));
     await page.locator('#cloud-build').click();
     await finished(page,'#cloud-result');
@@ -100,6 +106,9 @@ async function summary(page) {
     const cloud = await save(page, '#cloud-export');
     assert.equal(cloud.suggestedFilename(), 'synthetic-returns.zip');
     assert.equal(fs.readFileSync(await cloud.path()).subarray(0, 2).toString(), 'PK');
+    await page.waitForFunction(() => document.getElementById('cloud-plot').data?.[1]?.x.length === 2);
+    await page.waitForFunction(() => document.getElementById('rosbag-track').data?.[1]?.x.length === 2);
+    assert.match(await page.locator('#cloud-window-summary').textContent(), /0 to 3 s into the recording/);
 
     const experimental = JSON.parse(fs.readFileSync(path.join(fixtures,'cloud-calibration.json'), 'utf8'));
     experimental.verified = false;
@@ -109,6 +118,8 @@ async function summary(page) {
       name:'experimental.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(experimental))
     });
     assert.equal(await page.locator('#cloud-result').isVisible(), false);
+    await page.waitForFunction(() => document.getElementById('rosbag-track').data?.length === 1);
+    await page.locator('#cloud-experimental').uncheck();
     await page.locator('#cloud-build').click();
     await page.locator('#cloud-error').waitFor();
     assert.match(await page.locator('#cloud-error').textContent(), /Allow experimental calibration/);

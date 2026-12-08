@@ -75,6 +75,7 @@ class CloudRequest(CloudModel):
     min_intensity: int = Field(default=8, ge=0, le=255)
     sample_stride: int = Field(default=1, ge=1, le=64)
     allow_experimental: StrictBool = False
+    calibration_preset: Literal["ease_echo_6m"] | None = None
     calibration: CloudCalibration | None = None
 
 
@@ -153,8 +154,23 @@ def ping_stamp(msg) -> tuple[int, int]:
     return sec, nano
 
 
-def require_calibration(settings: CloudRequest, recording: str):
-    calibration = settings.calibration
+def ease_echo_calibration(recording: str) -> CloudCalibration:
+    return CloudCalibration(
+        recording=recording, verified=False,
+        source="EASE boat launch requests 6 m and Sonoptix ECHO mode 1. Uniform bins, column order and zero elevation are assumptions.",
+        operating_mode="1 (high frequency, nominal 700 kHz)", configured_range_m=6,
+        uniform_fan=UniformFan(rows=404, columns=256, horizontal_fov_deg=120), nominal_vertical_fov_deg=20,
+        pose=PoseCalibration(
+            source="Measured EASE mount. Nominal -90 degree pitch and positive fan angles to starboard. Use RTK receiver UTC and PX4 attitude. Zero acquisition latency is an assumption.",
+            sonar_offset_frd_m=(0.245, 0.0275, 0.265), gps_offset_frd_m=(-0.080, 0.0275, -0.035),
+            sonar_to_body_frd=((0, 0, -1), (0, 1, 0), (1, 0, 0)), odometry_origin="gps_antenna",
+            position_source="gnss_utc", max_gnss_gap_s=0.35, max_pose_gap_s=0.05,
+            sonar_header_to_pose_s=0, acquisition_latency_s=0,
+        ),
+    )
+
+
+def require_calibration(settings: CloudRequest, recording: str, calibration: CloudCalibration | None):
     if settings.mode == "index":
         return None
     if (calibration is None or calibration.recording != recording
@@ -330,7 +346,13 @@ def build_cloud(files: list[Path], settings: CloudRequest) -> dict:
 def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     start = parts[0].first_ns
     recording = parts[0].path.stem.rsplit("_", 1)[0]
-    calibration = require_calibration(settings, recording)
+    requested_calibration = settings.calibration
+    use_preset = settings.mode != "index" and settings.calibration_preset == "ease_echo_6m"
+    if use_preset:
+        if requested_calibration is not None:
+            raise AnalysisError("cloud_calibration")
+        requested_calibration = ease_echo_calibration(recording)
+    calibration = require_calibration(settings, recording, requested_calibration)
     selected = start + round(settings.start_s * SECOND)
     if selected > parts[-1].last_ns:
         raise AnalysisError("cloud_window")
@@ -375,7 +397,9 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
             exclusions["unreadable_frame"] += 1
             continue
         if calibration and image.shape != (len(calibration.row_ranges_m), len(calibration.beam_angles_deg)):
-            raise AnalysisError("cloud_dimensions")
+            raise AnalysisError("cloud_preset_layout" if use_preset else "cloud_dimensions")
+        if use_preset and msg.header.frame_id != "sonar_link":
+            raise AnalysisError("cloud_preset_layout")
         if settings.mode == "survey":
             target = sec * SECOND + nano + clock_offset_ns - latency_ns
             pose = pose_at(pose_times, poses, target, round(setup.max_pose_gap_s * SECOND)) if sec or nano else None
@@ -416,6 +440,8 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
                       "encoding": encoding, "count": len(points)})
         if settings.mode == "survey":
             pings[-1]["pose_target_ns"] = str(target)
+            north, east, down = pose.position_ned_m
+            pings[-1]["boat_position_local_enu_m"] = [float(east), float(north), float(-down)]
             if use_gnss:
                 pings[-1]["gnss_target_utc_ns"] = str(gnss_target)
 
@@ -429,13 +455,14 @@ def _build_cloud(parts: list[BagPart], settings: CloudRequest) -> dict:
     report = {
         "recording": recording, "kind": "acoustic_returns", "mode": settings.mode, "frame": frame,
         "calibration_status": ("verified" if calibration.verified else "experimental") if calibration else "index_only",
+        "calibration_preset": settings.calibration_preset if use_preset else None,
         "validated_bathymetry": False,
         "timestamp_basis": "Original ROS image header and bag receipt timestamps. The ECHO wrapper stamps after reading the RTSP frame.",
         "units": "m" if calibration else "index", "height_reference": height_reference,
         "assumption": f"A fixed out-of-plane angle of {calibration.assumed_elevation_deg:g} degrees is assumed for every return."
         if calibration else "Sample and beam indices with a zero plotting coordinate. Metric calibration is unavailable.",
-        "requested": settings.model_dump(exclude={"calibration"}),
-        "calibration": settings.calibration.model_dump(exclude_none=True) if calibration else None,
+        "requested": settings.model_dump(exclude={"calibration", "calibration_preset"}),
+        "calibration": requested_calibration.model_dump(exclude_none=True) if calibration else None,
         "considered_pings": samples, "accepted_pings": len(pings), "pings": pings,
         "rejected_pings": exclusions, "px4_reset_counter": reference_reset,
         "point_count": len(points), "preview_point_count": len(sample),

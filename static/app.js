@@ -395,6 +395,7 @@
       clearCloud();
       $('cloud-controls').open = false;
       $('cloud-mode').value = 'index';
+      $('cloud-calibration-choice').value = 'ease_echo_6m';
       $('cloud-calibration').value = '';
       setCloudTime();
       state.demo = null;
@@ -452,6 +453,37 @@
     }], layout, {responsive:true,displayModeBar:false});
   }
 
+  const cloudTrackColor = '#b34b21';
+
+  function renderRosbagTrack() {
+    const track = state.rosbag.boat_track;
+    $('rosbag-track-panel').hidden = !track;
+    if (!track) return;
+    const layout = rosbagLayout(t('xAxis') + ' (m)', t('yAxis') + ' (m)');
+    layout.yaxis.scaleanchor = 'x';
+    layout.xaxis.tickformat = layout.yaxis.tickformat = '.0f';
+    layout.uirevision = state.rosbag.recording;
+    const traces = [{
+      type:'scattergl', mode:'markers', x:track.x, y:track.y, customdata:track.elapsed_s,
+      marker:{color:'#277970',size:5,opacity:.65}, showlegend:false,
+      hovertemplate:`%{x:.2f} m · %{y:.2f} m<br>%{customdata:.2f} s<extra></extra>`
+    }];
+    const cloud = state.cloud?.report;
+    if (cloud?.mode === 'survey') {
+      const {start_s: start, duration_s: duration} = cloud.requested;
+      const sample = track.elapsed_s.flatMap((time, i) => time >= start && time <= start + duration ? [i] : []);
+      if (sample.length) {
+        traces.push({
+          ...traces[0], x:sample.map(i => track.x[i]), y:sample.map(i => track.y[i]),
+          customdata:sample.map(i => track.elapsed_s[i]), marker:{color:cloudTrackColor,size:8},
+          showlegend:true, name:t('rosbagCloudWindow')
+        });
+        layout.legend = {orientation:'h', x:0, y:1.04, yanchor:'bottom'};
+      }
+    }
+    Plotly.react($('rosbag-track'), traces, layout, {responsive:true,displayModeBar:false});
+  }
+
   function renderRosbagReview() {
     const report = state.rosbag;
     $('rosbag-review').hidden = false;
@@ -470,17 +502,7 @@
       cell.append(el('dt', t(label)), el('dd', value));
       return cell;
     }));
-    $('rosbag-track-panel').hidden = !track;
-    if (track) {
-      const layout = rosbagLayout(t('xAxis') + ' (m)', t('yAxis') + ' (m)');
-      layout.yaxis.scaleanchor = 'x';
-      layout.xaxis.tickformat = layout.yaxis.tickformat = '.0f';
-      Plotly.react($('rosbag-track'), [{
-        type:'scattergl', mode:'markers', x:track.x, y:track.y, customdata:track.elapsed_s,
-        marker:{color:'#277970',size:5,opacity:.65},
-        hovertemplate:`%{x:.2f} m · %{y:.2f} m<br>%{customdata:.2f} s<extra></extra>`
-      }], layout, {responsive:true,displayModeBar:false});
-    }
+    renderRosbagTrack();
     $('rosbag-frame-panel').hidden = !report.frames.length;
     if (report.frames.length) {
       $('rosbag-frame').replaceChildren(...report.frames.map((frame, i) => {
@@ -503,10 +525,12 @@
   }
 
   function clearCloud() {
+    const hadWindow = state.cloud?.report.mode === 'survey';
     state.cloud = null;
     $('cloud-result').hidden = true;
     $('cloud-export').hidden = true;
     if (window.Plotly && $('cloud-plot').data) Plotly.purge($('cloud-plot'));
+    if (hadWindow && state.rosbag) renderRosbagTrack();
   }
 
   function setCloudTime() {
@@ -519,6 +543,7 @@
     const mode = $('cloud-mode').value;
     $('cloud-window-field').hidden = mode !== 'survey';
     $('cloud-calibration-field').hidden = mode === 'index';
+    $('cloud-calibration-file-field').hidden = $('cloud-calibration-choice').value !== 'file';
     clearCloud();
     if (state.error?.target === 'cloud-error') clearError();
   }
@@ -535,7 +560,8 @@
       min_intensity: $('cloud-intensity').valueAsNumber, sample_stride: $('cloud-stride').valueAsNumber
     };
     const file = $('cloud-calibration').files[0];
-    if (mode !== 'index' && (!file || file.size > 256 * 1024)) {
+    const calibrationChoice = $('cloud-calibration-choice').value;
+    if (mode !== 'index' && calibrationChoice === 'file' && (!file || file.size > 256 * 1024)) {
       return showError('cloud_calibration', {}, true, 'cloud-error');
     }
     $('cloud-fields').disabled = true;
@@ -544,12 +570,16 @@
     setBusy(true);
     try {
       if (mode !== 'index') {
-        try {
-          settings.calibration = JSON.parse(await file.text());
-          settings.allow_experimental = $('cloud-experimental').checked;
-        } catch {
-          showError('cloud_calibration', {}, true, 'cloud-error');
-          return;
+        settings.allow_experimental = $('cloud-experimental').checked;
+        if (calibrationChoice === 'file') {
+          try {
+            settings.calibration = JSON.parse(await file.text());
+          } catch {
+            showError('cloud_calibration', {}, true, 'cloud-error');
+            return;
+          }
+        } else {
+          settings.calibration_preset = calibrationChoice;
         }
       }
       form.append('config', JSON.stringify(settings));
@@ -577,6 +607,14 @@
     $('cloud-summary').textContent = t('cloudCounts')
       .replace('{shown}', fmt(report.preview_point_count, 0)).replace('{points}', fmt(report.point_count, 0))
       .replace('{pings}', fmt(report.accepted_pings, 0)).replace('{rejected}', fmt(rejected, 0));
+    const survey = report.mode === 'survey';
+    $('cloud-window-summary').hidden = !survey;
+    if (survey) {
+      const {start_s: start, duration_s: duration} = report.requested;
+      $('cloud-window-summary').textContent = t('cloudWindowSummary')
+        .replace('{start}', fmt(start, 3)).replace('{end}', fmt(start + duration, 3));
+      renderRosbagTrack();
+    }
     const note = report.considered_pings === 0 ? 'cloudNoPings'
       : report.accepted_pings === 0 ? 'cloudNoAccepted'
       : report.point_count === 0 ? 'cloudNoReturns'
@@ -592,7 +630,9 @@
     const keys = report.mode === 'index' ? ['rosbagSampleIndex','rosbagBeamIndex','cloudPlaneIndex']
       : report.mode === 'sonar' ? ['cloudCentreM','cloudAcrossM','cloudPlaneM'] : ['cloudEastM','cloudNorthM','cloudUpM'];
     const dimensions = ['x', 'y', 'z'];
-    const bounds = dimensions.map(key => [Math.min(...preview[key]), Math.max(...preview[key])]);
+    const boat = survey ? report.pings.flatMap(ping => ping.boat_position_local_enu_m ? [ping.boat_position_local_enu_m] : []) : [];
+    const boatAxes = dimensions.map((_, i) => boat.map(position => position[i]));
+    const bounds = dimensions.map((key, i) => [Math.min(...preview[key], ...boatAxes[i]), Math.max(...preview[key], ...boatAxes[i])]);
     const span = Math.max(0.1, ...bounds.map(([lo, hi]) => hi - lo));
     const widths = bounds.map(([lo, hi]) => Math.max(hi - lo + 0.1 * span, 0.18 * span));
     const axes = Object.fromEntries(dimensions.map((key, i) => {
@@ -610,15 +650,23 @@
       : {eye:{x:1.25,y:-1.45,z:1.62}};
     const aspectratio = report.mode === 'index' ? {x:0.76,y:1.55,z:0.12}
       : {x:widths[0]/span,y:widths[1]/span,z:widths[2]/span};
-    Plotly.react($('cloud-plot'), [{
+    const traces = [{
       type:'scatter3d', mode:'markers', x:preview.x, y:preview.y, z:preview.z, customdata:preview.intensity,
+      showlegend:false,
       marker:{size:2.4, color:preview.intensity.map(Math.log1p), colorscale:[[0,'#1a3945'],[0.55,'#397e83'],[1,'#ffecb3']],
         cmin:0,cmax:Math.log1p(255),opacity:0.9,showscale:true,
         colorbar:{title:{text:t('rosbagIntensity'),side:'right'},thickness:13,len:0.8,
           tickvals:ticks.map(Math.log1p),ticktext:ticks.map(String)}},
       hovertemplate:`${t(keys[0])} %{x:.3f}<br>${t(keys[1])} %{y:.3f}<br>${t(keys[2])} %{z:.3f}<br>${t('rosbagIntensity')} %{customdata}<extra></extra>`
-    }], {
-      paper_bgcolor:'#fff',font:{size:12,color:'#37545a'},margin:{l:10,r:35,t:5,b:10},
+    }];
+    if (boat.length) traces.push({
+      type:'scatter3d', mode:'markers', name:t('cloudBoatPositions'), x:boatAxes[0], y:boatAxes[1], z:boatAxes[2],
+      marker:{size:4.5,color:cloudTrackColor,symbol:'diamond'},
+      hovertemplate:`${t('cloudBoatPositions')}<br>%{x:.3f}, %{y:.3f}, %{z:.3f} m<extra></extra>`
+    });
+    Plotly.react($('cloud-plot'), traces, {
+      paper_bgcolor:'#fff',font:{size:12,color:'#37545a'},margin:{l:10,r:35,t:5,b:boat.length ? 35 : 10},
+      legend:{orientation:'h', x:0.5, xanchor:'center', y:0, yanchor:'top'},
       scene:{...axes,aspectmode:'manual',aspectratio,camera},
     }, {responsive:true,displayModeBar:false});
   }

@@ -14,7 +14,8 @@ ODOM_TYPE = "px4_msgs/msg/VehicleOdometry"
 EPOCH_NS = 1_800_000_000_000_000_000
 
 
-def write_rosbag_fixture(output: Path, *, with_odometry: bool = False) -> list[Path]:
+def write_rosbag_fixture(output: Path, *, with_odometry: bool = False, image_shape: tuple[int, int] = (32, 24),
+                         pose_bracket_ms: int = 50) -> list[Path]:
     output.mkdir(parents=True, exist_ok=True)
     store = get_typestore(Stores.ROS2_HUMBLE)
     definition = Path(__file__).resolve().parents[1] / "ease_volume/px4/SensorGps.msg"
@@ -44,8 +45,9 @@ def write_rosbag_fixture(output: Path, *, with_odometry: bool = False) -> list[P
             gps = dict.fromkeys((field.name for field in fields(gps_cls)), 0)
             gps.update(latitude_deg=52.0 + split * .0001, longitude_deg=5.0, altitude_ellipsoid_m=45.0,
                        altitude_msl_m=8.0, fix_type=6, timestamp_sample=stamp // 1000, time_utc_usec=stamp // 1000)
-            image = image_cls(header_cls(time_cls(stamp // 10**9, 0), "sonar_link"), 32, 24, "", 0, 0,
-                              np.arange(32 * 24, dtype=np.uint8))
+            rows, columns = image_shape
+            image = image_cls(header_cls(time_cls(stamp // 10**9, 0), "sonar_link"), rows, columns, "", 0, 0,
+                              np.arange(rows * columns, dtype=np.uint8))
             db.executemany("INSERT INTO messages(topic_id, timestamp, data) VALUES (?, ?, ?)", [
                 (1, stamp + 20_000_000, bytes(store.serialize_cdr(image, SONAR_TYPE))),
                 (2, stamp + 40_000_000, bytes(store.serialize_cdr(gps_cls(**gps), GPS_TYPE))),
@@ -54,7 +56,7 @@ def write_rosbag_fixture(output: Path, *, with_odometry: bool = False) -> list[P
                 db.execute("INSERT INTO topics VALUES (3, '/fmu/out/vehicle_odometry', ?, 'cdr')", (ODOM_TYPE,))
                 odometry = store.types[ODOM_TYPE]
                 for side in (-1, 1):
-                    sample = stamp // 1000 + side * 50_000
+                    sample = stamp // 1000 + side * pose_bracket_ms * 1000
                     zeros = np.zeros(3, dtype=np.float32)
                     msg = odometry(sample, sample, 1, np.array([3 * split + side * .1, 2, 0], np.float32),
                                    np.array([1, 0, 0, 0], np.float32), 1,

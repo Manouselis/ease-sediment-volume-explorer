@@ -142,6 +142,29 @@ def test_gnss_position_interpolation_stops_at_gaps_and_track_edges():
     assert gnss_position_at(times, positions, 999, 200) is None
 
 
+def test_ease_echo_preset_matches_recording_and_exports_replayable_calibration(tmp_path):
+    settings = {"mode": "survey", "start_s": 0, "duration_s": 3, "calibration_preset": "ease_echo_6m",
+                "sample_stride": 32, "min_intensity": 255}
+    with pytest.raises(AnalysisError, match="cloud_experimental_opt_in"):
+        cloud(write_rosbag_fixture(tmp_path), **settings)
+    settings["allow_experimental"] = True
+    with pytest.raises(AnalysisError, match="cloud_preset_layout"):
+        cloud(write_rosbag_fixture(tmp_path), **settings)
+    parts = write_rosbag_fixture(tmp_path, with_odometry=True, image_shape=(404, 256), pose_bracket_ms=12)
+    _, points, report = unpack(cloud(parts, **settings))
+    assert report["calibration_preset"] == "ease_echo_6m"
+    assert report["calibration_status"] == "experimental"
+    assert report["calibration"]["recording"] == "synthetic"
+    assert report["calibration"]["configured_range_m"] == 6
+    assert report["pings"][0]["boat_position_local_enu_m"] == [0, 0, 0]
+    east, north, up = report["pings"][1]["boat_position_local_enu_m"]
+    assert east == pytest.approx(0, abs=1e-6)
+    assert north == pytest.approx(11.13, abs=.02)
+    assert up == pytest.approx(0, abs=1e-4)
+    _, replay, _ = unpack(cloud(parts, **report["requested"], calibration=report["calibration"]))
+    np.testing.assert_array_equal(replay, points)
+
+
 def test_merged_cloud_interpolates_pose_across_splits_without_double_offset(tmp_path):
     parts = write_rosbag_fixture(tmp_path, with_odometry=True)
     params = cloud_calibration()

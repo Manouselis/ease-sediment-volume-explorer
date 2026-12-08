@@ -158,12 +158,20 @@
                 </div>
               </div>
               <div class="field" id="cloud-calibration-field" hidden>
-                <label for="cloud-calibration" data-i18n="cloudCalibration"></label>
-                <input id="cloud-calibration" type="file" accept=".json,application/json">
+                <label for="cloud-calibration-choice" data-i18n="cloudCalibration"></label>
+                <select id="cloud-calibration-choice">
+                  <option value="ease_echo_6m" data-i18n="cloudCalibrationPreset"></option>
+                  <option value="file" data-i18n="cloudCalibrationCustom"></option>
+                </select>
                 <p class="field-hint" data-i18n="cloudCalibrationHelp"></p>
+                <div class="field" id="cloud-calibration-file-field" hidden>
+                  <label for="cloud-calibration" data-i18n="cloudCalibrationFile"></label>
+                  <input id="cloud-calibration" type="file" accept=".json,application/json">
+                </div>
                 <label class="profile-check" for="cloud-experimental">
-                  <input id="cloud-experimental" type="checkbox"><span data-i18n="cloudAllowExperimental"></span>
+                  <input id="cloud-experimental" type="checkbox" checked aria-describedby="cloud-experimental-help"><span data-i18n="cloudAllowExperimental"></span>
                 </label>
+                <p class="field-hint" id="cloud-experimental-help" data-i18n="cloudExperimentalHelp"></p>
               </div>
               <details class="advanced-settings">
                 <summary data-i18n="cloudFiltering"></summary>
@@ -181,6 +189,7 @@
             <section id="cloud-result" hidden>
               <h4 data-i18n="cloudResultTitle"></h4>
               <p class="field-hint" id="cloud-summary" role="status"></p>
+              <p class="field-hint" id="cloud-window-summary" hidden></p>
               <p class="preview-height-note" id="cloud-note"></p>
               <div class="rosbag-plot cloud-plot" id="cloud-plot" role="img" data-i18n-aria="cloudResultTitle"></div>
               <div class="rosbag-actions">

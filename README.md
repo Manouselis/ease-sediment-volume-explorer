@@ -120,11 +120,11 @@ GPS track and split gaps, then download the JSON report. Use the existing
 XYZ upload when calibrated bed elevations and a matching reference are
 available. [ROS bag guide](docs/ROSBAG_REVIEW.md)
 
-In the recording review, open **Acoustic point cloud** to rotate an unscaled
-ping preview, or load verified calibration to export a sonar-frame or
-merged survey-local PLY with provenance. Enable **Allow experimental
-calibration** to inspect a provisional reconstruction using configurable
-image geometry, out-of-plane angle and acquisition latency. [Point cloud guide](docs/SONAR_CLOUD.md)
+In **Acoustic point cloud**, choose a frame in metres to use the built-in
+experimental EASE Sonoptix ECHO calibration or load a custom JSON file.
+A merged window shows the accepted boat positions over the returns and
+highlights the time window on the full GPS track. Download the PLY with its
+calibration and provenance. [Point cloud guide](docs/SONAR_CLOUD.md)
 
 ## Calculation and exports
 

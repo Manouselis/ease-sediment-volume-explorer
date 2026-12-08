@@ -2,7 +2,9 @@
 
 Open **Review a ROS bag recording**, select one bag folder and inspect it. Expand **Acoustic point cloud**. Use the selected frame time or enter seconds from the first recorded message. **Sample and beam indices** displays the closest ping within half a second. It needs no calibration and has no metric export.
 
-**Sonar fan, metres** produces one calibrated ping. **Local survey window, metres** combines pings from the requested interval, up to 10 seconds. Choose a calibration JSON for that recording, then build the cloud. Each export contains a binary PLY and provenance JSON. The app samples plotted points independently of the export. Colour uses a fixed logarithmic scale to reveal faint echoes. Hover to read original intensity. Adjust minimum intensity or the sample row stride to manage density.
+**Sonar fan, metres** produces one calibrated ping. **Local survey window, metres** combines pings from the requested interval, up to 10 seconds. The default **EASE Sonoptix ECHO · 6 m (experimental)** preset uses the intended sonar settings and measured EASE mounting offsets. Choose **Use a calibration JSON file** whenever the sonar settings, mounting or timing differ. Each export contains a binary PLY and provenance JSON. Colour uses a fixed logarithmic scale to reveal faint echoes. Hover to read original intensity. Adjust minimum intensity or the sample row stride to manage density.
+
+The GPS plot shows the full recording in RD New. For a merged cloud, orange marks the requested time window on that map. The 3D plot uses local coordinates in metres and shows the boat positions of accepted pings as orange diamonds. The acoustic returns spread away from those positions within the sonar fan.
 
 ## Calibration JSON
 
@@ -21,7 +23,7 @@ Supply these fields using measurements or verified device calibration for the ac
 
 ### Experimental reconstruction
 
-For provisional geometry, set `verified` to `false` and select **Allow experimental calibration**. The app identifies the result and PLY as experimental. Use it to inspect acoustic returns. Both calibration paths produce acoustic point clouds, with independent bed identification and validation required for bathymetry.
+**Allow experimental calibration** is on by default in the app. It allows the preset or a custom file with `verified` set to `false`. Turn it off to require verified calibration. The preset assumes 6 m, 404 × 256 images from `sonar_link`, uniform bins and beams, 0° out of plane, the measured EASE mounting offsets, nominal −90° pitch and zero acquisition latency. Data must match the layout and frame. These checks cannot identify all changes to sonar settings. The app and PLY identify experimental results for inspection. Both calibration paths produce acoustic point clouds, with independent bed identification and validation required for bathymetry.
 
 Provide either the explicit `row_ranges_m` and `beam_angles_deg` arrays, or a `uniform_fan` object as a compact experimental model. Keep `configured_range_m` at the outer range used in the model.
 
