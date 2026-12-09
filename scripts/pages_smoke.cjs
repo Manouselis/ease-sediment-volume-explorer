@@ -153,8 +153,10 @@ async function summary(page) {
     await page.locator('#bed-result summary').filter({hasText:'Exclude or restore returns'}).click();
     await page.locator('#bed-toggle-beam').click();
     await page.locator('#bed-use').click();
+    await page.locator('#reference-elevation').waitFor();
     assert.equal(await page.locator('#bed-use').isDisabled(), true);
     assert.equal(await page.locator('#surface-method').isVisible(), false);
+    assert.equal(await page.locator('#cell-size').inputValue(), '0.2');
     await open(page, 'bed-downloads');
     const bed = await save(page, '#bed-export');
     assert.match(fs.readFileSync(await bed.path(),'utf8'), /^x,y,z,sonar_ping,sonar_beam/);
@@ -172,8 +174,22 @@ async function summary(page) {
     assert.equal(flat.reference_note, '');
     assert.equal(await page.locator('.reference-description').isVisible(), false);
     assert.ok(Math.abs(flat.positive_volume_m3 / flat.valid_area_m2 - .28) < .008);
+    assert.match(fs.readFileSync(await (await save(page,'#export-fragments')).path(),'utf8'), /supported_area_m2/);
     const wholeRunBundle = await save(page, '#export-bundle');
-    assert.ok(fs.readFileSync(await wholeRunBundle.path()).includes('observed-swath.geojson'));
+    const wholeRunArchive = fs.readFileSync(await wholeRunBundle.path());
+    assert.ok(wholeRunArchive.includes('observed-swath.geojson'));
+    assert.ok(wholeRunArchive.includes('fragments.csv'));
+    await view(page,'bed').click();
+    await page.waitForFunction(() => document.getElementById('chart').data?.[0]?.type === 'mesh3d');
+    const surface = await page.locator('#chart').evaluate(node => ({
+      triangles: node.data[0].i.length, names:node.data.map(trace=>trace.name),
+      reference:node.data[1].z.every(z=>z===-1)
+    }));
+    assert.ok(surface.triangles > 0 && surface.reference);
+    assert.match(surface.names[1],/Flat reference \(-1 m\)/);
+    assert.ok(Number(await page.locator('#vertical-scale-note').getAttribute('data-factor')) <= 5);
+    await page.locator('#vertical-scale').selectOption('1');
+    assert.equal((await summary(page)).summary.positive_volume_m3, flat.positive_volume_m3);
     await page.locator('#max-edge').fill('3.5');
     assert.equal(await page.locator('#bed-use').isDisabled(), true);
     assert.equal(await page.locator('#results').isVisible(), false);

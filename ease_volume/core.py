@@ -31,6 +31,7 @@ from .design_profiles import (CRS as DESIGN_CRS, DATUM as DESIGN_DATUM, DesignRe
                               PROFILES, reference_grid, straight_reach)
 from .hydromagic import review_pair
 from .sonar_bed import BedPicker, LOCAL_HEIGHT, recorded_swath
+from .swath import MIN_AREA, clip_polygons, polygon_parts
 from .vector import VectorInputError, read_pointz_zip
 
 MAX_POINTS = 100_000
@@ -464,6 +465,44 @@ def load_boundary(path: Path | None, target_crs: str):
         raise AnalysisError("invalid_boundary") from exc
 
 
+def load_swath_tiles(path: Path, target_crs: str):
+    try:
+        obj = json.loads(path.read_bytes())
+        if not isinstance(obj, dict):
+            raise ValueError("swath file")
+        if obj.get("ease_swath") != "tiles":
+            return np.asarray([load_boundary(path, target_crs)], dtype=object)
+        crs = obj["crs"]["properties"]["name"]
+        if obj["type"] != "FeatureCollection" or not CRS(crs).equals(CRS(target_crs)):
+            raise ValueError("swath coordinates")
+        tiles = np.asarray([shape(feature["geometry"]) for feature in obj["features"]], dtype=object)
+        if (not len(tiles) or not np.isin(shapely.get_type_id(tiles), [3, 6]).all()
+                or not shapely.is_valid(tiles).all() or not np.isfinite(shapely.bounds(tiles)).all()):
+            raise ValueError("swath polygons")
+    except (ValueError, KeyError, TypeError, OSError, shapely.errors.ShapelyError) as exc:
+        raise AnalysisError("invalid_boundary") from exc
+    return tiles
+
+
+def interior_samples(polygons):
+    centres = shapely.centroid(polygons)
+    outside = ~shapely.covers(polygons, centres)
+    centres[outside] = shapely.point_on_surface(polygons[outside])
+    return shapely.get_coordinates(centres)
+
+
+def area_sum(owners, values, count):
+    return np.bincount(owners, weights=values, minlength=count)
+
+
+def area_mean(owners, areas, values, count):
+    keep = np.isfinite(values)
+    weights = area_sum(owners[keep], areas[keep], count)
+    total = area_sum(owners[keep], areas[keep] * values[keep], count)
+    return np.divide(total, weights, out=np.full(count, np.nan), where=weights > 0)
+
+
+
 def raster_from_values(values: np.ndarray, transform: Affine, crs: str) -> gu.Raster:
     return gu.Raster.from_array(np.ma.masked_invalid(values.astype(np.float64)), transform=transform,
                                crs=CRS(crs), nodata=-9999.0, area_or_point="Area")
@@ -537,6 +576,57 @@ def compare_design_profile(source: Points, config: AnalysisConfig, boundary_path
     }
 
 
+def preview_triangles(polygons, indices, *, exact):
+    faces = np.empty(0, dtype=object)
+    fragments = np.empty(0, dtype=int)
+    face_areas = np.empty(0)
+    # Work in batches bounded by coordinate count. Prefer larger triangles in
+    # the output budget, so tiny boundary slivers cannot crowd out large areas.
+    if exact:
+        batches = np.cumsum(shapely.get_num_coordinates(polygons[indices])) // 32_000
+        groups = np.split(indices, np.flatnonzero(np.diff(batches)) + 1)
+    else:
+        groups = [indices[::max(1, math.ceil(len(indices) / 8000))]]
+    for group in groups:
+        try:
+            pieces, owners = shapely.get_parts(
+                shapely.constrained_delaunay_triangles(polygons[group]), return_index=True)
+        except shapely.errors.ShapelyError:
+            continue
+        faces = np.concatenate((faces, pieces))
+        fragments = np.concatenate((fragments, group[owners]))
+        face_areas = np.concatenate((face_areas, shapely.area(pieces)))
+        limit = 80_000
+        if exact and len(faces) > limit:
+            keep = np.argpartition(face_areas, -limit)[-limit:]
+            faces, fragments, face_areas = faces[keep], fragments[keep], face_areas[keep]
+    return faces, fragments, face_areas
+
+
+def swath_preview(polygons, owners, xy, areas, valid, bed, reference, linear_bed=None, *, exact=False):
+    """Triangulate displayed polygons without filling their holes or gaps."""
+    indices = np.flatnonzero(valid)
+    faces, fragments, face_areas = preview_triangles(polygons, indices, exact=exact)
+    if len(faces):
+        vertices = shapely.get_coordinates(faces).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
+        z = np.repeat(bed[fragments], 3)
+        if linear_bed is not None:
+            # The geometry is already clipped to allowed triangles. Interpolate
+            # at the mesh vertices even when a shared edge ties two triangles.
+            heights = linear_bed.interpolator(vertices)
+            finite = np.isfinite(heights)
+            z[finite] = heights[finite]
+        focus = fragments[np.argmax(areas[fragments])]
+        return {"x": vertices[:, 0].tolist(), "y": vertices[:, 1].tolist(),
+                "bed": z.tolist(), "reference": np.repeat(reference[fragments], 3).tolist(),
+                "cell_count": int(len(np.unique(owners[fragments]))), "focus": xy[focus].tolist(),
+                "clipped_swath": exact, "display_area_m2": float(face_areas.sum())}, None
+    indices = indices[::max(1, math.ceil(len(indices) / 8000))]
+    samples = np.column_stack((xy[indices], bed[indices], reference[indices]))
+    return None, dict(zip(("x", "y", "bed", "reference"), samples.T.tolist()))
+
+
+
 def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path | None,
             config: AnalysisConfig, output_dir: Path, source_metadata: dict | None = None,
             sounding_path: Path | None = None, sonar_support_path: Path | None = None) -> dict:
@@ -578,14 +668,13 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
         if requested_boundary.is_empty or requested_boundary.area <= 0:
             raise AnalysisError("insufficient_coverage")
     footprint = bed_surface.footprint
-    if source.sonar_index is not None:
-        if config.ros_bed.whole_recording:
-            if sonar_support_path is None:
-                raise AnalysisError("insufficient_coverage")
-            observed = load_boundary(sonar_support_path, config.crs)
-        else:
-            observed = recorded_swath(source.xyz, source.sonar_index, accepted, config.max_edge)
-        footprint = footprint.intersection(observed)
+    swath = None
+    if config.ros_bed and config.ros_bed.whole_recording:
+        if sonar_support_path is None:
+            raise AnalysisError("insufficient_coverage")
+        swath = load_swath_tiles(sonar_support_path, config.crs)
+    elif source.sonar_index is not None:
+        footprint = footprint.intersection(recorded_swath(source.xyz, source.sonar_index, accepted, config.max_edge))
     reference_source = None
     reference_surface = None
     if config.reference_mode == "file":
@@ -614,66 +703,88 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     width, height = max(1, round((right-left)/cell)), max(1, round((top-bottom)/cell))
     if width * height > MAX_CELLS:
         raise AnalysisError("grid_too_large", limit=MAX_CELLS)
-    x = left + (np.arange(width) + 0.5) * cell
-    y = top - (np.arange(height) + 0.5) * cell
+    x_edges = left + np.arange(width + 1) * cell
+    y_edges = top - np.arange(height + 1) * cell
+    x = (x_edges[:-1] + x_edges[1:]) / 2
+    y = (y_edges[:-1] + y_edges[1:]) / 2
     xx, yy = np.meshgrid(x, y)
     xy = np.column_stack((xx.ravel(), yy.ravel()))
-    cells = shapely.box(xy[:, 0]-cell/2, xy[:, 1]-cell/2, xy[:, 0]+cell/2, xy[:, 1]+cell/2)
-    clipped_cells = shapely.intersection(cells, footprint)
-    areas = shapely.area(clipped_cells)
-    supported = areas > 1e-12
-    # Include partial cells even when their nominal centre is outside coverage.
-    # The area centroid makes this quadrature exact for an affine surface on a
-    # connected clipped cell. For a concave/disconnected fragment whose centroid
-    # is unsupported, use an interior representative point and retain a warning.
-    sample_xy = xy.copy()
-    partial = supported & (areas < cell*cell - 1e-9)
-    centres = shapely.centroid(clipped_cells[partial])
-    inside = shapely.covers(clipped_cells[partial], centres)
-    centres[~inside] = shapely.point_on_surface(clipped_cells[partial][~inside])
-    sample_xy[partial] = shapely.get_coordinates(centres)
+    cells = shapely.box(np.tile(x_edges[:-1], height), np.repeat(y_edges[1:], width),
+                        np.tile(x_edges[1:], height), np.repeat(y_edges[:-1], width))
+    if swath is not None:
+        # The union was built within tiles. Rejoin any tile seams within each
+        # grid cell before sampling its connected components.
+        survey_polygons, _ = polygon_parts([footprint])
+        clipped_swath = clip_polygons(swath, survey_polygons)
+        clipped_cells = clip_polygons(cells, clipped_swath[~shapely.is_empty(clipped_swath)])
+        polygons, owners = polygon_parts(clipped_cells)
+    else:
+        clipped_cells = shapely.intersection(cells, footprint)
+        owners = np.flatnonzero(shapely.area(clipped_cells) > MIN_AREA)
+        polygons = clipped_cells[owners]
+    sample_area = shapely.area(polygons)
+    sample_xy = xy[owners].copy()
+    partial = np.ones(len(owners), dtype=bool) if swath is not None else sample_area < cell * cell - 1e-9
+    sample_xy[partial] = interior_samples(polygons[partial])
     method_details = {"bed": {"method": "linear_tin"}, "reference": {"method": "linear_tin" if reference_surface else "constant"}}
     if design is not None:
         method_details["reference"] = design.metadata()
-    bed_variance = reference_variance = np.full(len(xy), np.nan)
-    reasons = np.where(supported, "accepted", "outside_support").astype(object)
+    bed_error = np.full(len(owners), np.nan)
+    reference_error = np.full(len(owners), np.nan)
+    sample_reasons = np.full(len(owners), "accepted", dtype=object)
+    if not len(owners):
+        raise AnalysisError("insufficient_coverage")
     if config.surface_method == "kriging":
         from .kriging import KrigingSurface
         predictor = KrigingSurface(bed_surface, accepted, config)
-        # Sample only common geometrically supported locations, including partial-cell centroids.
-        query = sample_xy[supported]
-        values, errors, bed_reasons = predictor.sample(query)
-        bed, bed_variance = np.full(len(xy), np.nan), np.full(len(xy), np.nan)
-        bed[supported], bed_variance[supported], reasons[supported] = values, errors, bed_reasons
+        sampled_bed, bed_error, sample_reasons = predictor.sample(sample_xy)
         method_details["bed"] = predictor.metadata
-        reference = np.full(len(xy), config.reference_elevation)
+        sampled_ref = np.full(len(owners), config.reference_elevation)
         if reference_surface:
             predictor = KrigingSurface(reference_surface, ref_xyz, config)
-            values, errors, ref_reasons = predictor.sample(query)
-            reference, reference_variance = np.full(len(xy), np.nan), np.full(len(xy), np.nan)
-            reference[supported], reference_variance[supported] = values, errors
-            missing = supported.copy()
-            missing[supported] = (ref_reasons != "accepted") & (reasons[supported] == "accepted")
-            reasons[missing] = "reference_insufficient_neighbors"
+            sampled_ref, reference_error, ref_reasons = predictor.sample(sample_xy)
+            sample_reasons[(ref_reasons != "accepted") & (sample_reasons == "accepted")] = "reference_insufficient_neighbors"
             method_details["reference"] = predictor.metadata
         if config.kriging_max_se is not None:
-            high = supported & ((bed_variance > config.kriging_max_se**2) |
-                                (reference_variance > config.kriging_max_se**2))
-            reasons[high] = "uncertainty_threshold"
+            high = (bed_error > config.kriging_max_se**2) | (reference_error > config.kriging_max_se**2)
+            sample_reasons[high] = "uncertainty_threshold"
     else:
-        bed = bed_surface.sample(sample_xy)
-        reference = (reference_surface.sample(sample_xy) if reference_surface else np.full(len(xy), config.reference_elevation))
+        sampled_bed = bed_surface.sample(sample_xy)
+        sampled_ref = (reference_surface.sample(sample_xy) if reference_surface else np.full(len(owners), config.reference_elevation))
     if design is not None:
-        reference[supported] = design.sample(sample_xy[supported])
-    valid = supported & np.isfinite(bed) & np.isfinite(reference) & (reasons == "accepted")
-    exclusion_areas = {reason: float(areas[reasons == reason].sum())
-                       for reason in np.unique(reasons) if reason not in {"accepted", "outside_support"}}
-    geometric_area = float(areas.sum())
-    geometric_areas = areas.copy()
-    areas[~valid] = 0
-    if not valid.any():
+        sampled_ref = design.sample(sample_xy)
+    missing = ~np.isfinite(sampled_bed) | ~np.isfinite(sampled_ref)
+    sample_reasons[missing & (sample_reasons == "accepted")] = "interpolation_unavailable"
+    sample_valid = sample_reasons == "accepted"
+    exclusion_areas = {reason: float(sample_area[sample_reasons == reason].sum())
+                       for reason in np.unique(sample_reasons) if reason != "accepted"}
+    geometric_area = float(sample_area.sum())
+    if not sample_valid.any():
         raise AnalysisError("kriging_no_predictions" if config.surface_method == "kriging" else "insufficient_coverage", excluded_area_m2=geometric_area, reasons=exclusion_areas)
-    bed[~valid] = reference[~valid] = np.nan
+
+    count = len(xy)
+    accepted_owners = owners[sample_valid]
+    accepted_area = sample_area[sample_valid]
+    geometric_areas = area_sum(owners, sample_area, count)
+    areas = area_sum(accepted_owners, accepted_area, count)
+    valid = areas > 0
+    bed = area_mean(accepted_owners, accepted_area, sampled_bed[sample_valid], count)
+    reference = area_mean(accepted_owners, accepted_area, sampled_ref[sample_valid], count)
+    bed_variance = area_mean(owners, sample_area, bed_error, count)
+    reference_variance = area_mean(owners, sample_area, reference_error, count)
+    cell_samples = np.bincount(owners, minlength=count)
+    cell_xy = xy.copy()
+    cell_xy[cell_samples > 1] = np.nan
+    single = cell_samples[owners] == 1
+    cell_xy[owners[single]] = sample_xy[single]
+    reasons = np.full(count, "outside_support", dtype=object)
+    reasons[owners] = sample_reasons
+    # Mixed cells use their component export to identify every outcome.
+    excluded = np.bincount(owners[~sample_valid], minlength=count) > 0
+    reasons[(cell_samples > 1) & excluded] = "see_fragments"
+    sample_difference = sampled_bed[sample_valid] - sampled_ref[sample_valid]
+    above = np.maximum(sample_difference, 0) * accepted_area
+    below = np.maximum(-sample_difference, 0) * accepted_area
     bed, reference, areas, valid = [v.reshape(height, width) for v in (bed, reference, areas, valid)]
     transform = Affine(cell, 0, left, 0, -cell, top)
     bed_raster = raster_from_values(bed, transform, config.crs)
@@ -685,11 +796,9 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     difference_raster = bed_raster - aligned_reference
     # Retain both grid dimensions for narrow selections with one row/column.
     difference = np.ma.filled(difference_raster.data, np.nan).reshape(height, width)
-    positive = np.maximum(difference, 0)
-    negative = np.maximum(-difference, 0)
-    positive_volume = float(np.nansum(positive * areas))
-    negative_volume = float(np.nansum(negative * areas))
-    valid_area = float(areas[valid].sum())
+    positive_volume = float(above.sum())
+    negative_volume = float(below.sum())
+    valid_area = float(accepted_area.sum())
     requested_area = float(requested_boundary.area if requested_boundary is not None else box(*bounds).area)
     coverage = min(100.0, 100 * valid_area / requested_area) if requested_area > 0 else 0
     warnings = [{"code": "grid_approximation", "params": {}}, {"code": "edge_limit", "params": {"max_edge": config.max_edge}}]
@@ -710,8 +819,8 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     detectable_positive = detectable_negative = None
     if config.sigma_current is not None and config.sigma_reference is not None:
         lod = float(1.96 * math.hypot(config.sigma_current, config.sigma_reference))
-        detectable_positive = float(np.nansum(np.where(difference > lod, difference * areas, 0)))
-        detectable_negative = float(np.nansum(np.where(difference < -lod, -difference * areas, 0)))
+        detectable_positive = float(above[sample_difference > lod].sum())
+        detectable_negative = float(below[sample_difference < -lod].sum())
     else:
         warnings.append({"code": "no_uncertainty", "params": {}})
     if config.surface_method == "kriging":
@@ -724,16 +833,16 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
                    prediction_excluded_area_m2=sum(exclusion_areas.values()), exclusion_areas_m2=exclusion_areas,
                    positive_volume_m3=positive_volume, negative_volume_m3=negative_volume,
                    net_volume_m3=positive_volume-negative_volume,
-                   positive_area_m2=float(areas[(difference > 0) & valid].sum()),
-                   negative_area_m2=float(areas[(difference < 0) & valid].sum()), valid_area_m2=valid_area,
+                   positive_area_m2=float(accepted_area[sample_difference > 0].sum()),
+                   negative_area_m2=float(accepted_area[sample_difference < 0].sum()), valid_area_m2=valid_area,
                    requested_area_m2=requested_area, excluded_area_m2=max(0, requested_area-valid_area),
                    coverage_percent=coverage, input_points=len(source.xyz), accepted_points=len(accepted),
                    selected_points=len(selected), outside_analysis_area_points=len(retained)-len(selected),
                    withheld_height_correction_points=len(source.xyz)-len(retained),
                    flagged_points=int(flags.sum()), duplicate_points=duplicate_count,
                    grid_cells=width*height, valid_cells=int(valid.sum()),
-                   min_difference_m=float(np.nanmin(difference)), max_difference_m=float(np.nanmax(difference)),
-                   mean_difference_m=float(np.nansum(difference * areas)/valid_area),
+                   min_difference_m=float(sample_difference.min()), max_difference_m=float(sample_difference.max()),
+                   mean_difference_m=(positive_volume-negative_volume)/valid_area,
                    cell_size_m=cell, reference_type=config.reference_type, reference_note=config.reference_note,
                    crs=config.crs, vertical_datum=config.vertical_datum, filter_mode=config.filter_mode,
                    lod95_m=lod, detectable_positive_volume_m3=detectable_positive,
@@ -745,6 +854,12 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
                       foundation={"repository": "https://github.com/GlacioHack/geoutils", "commit": "fda51a598f81f8cdd5f96855ae59edb23738ac45"},
                       vertical_datum_status="user_declared; no vertical transformation or independent verification",
                       uncertainty_model="optional independent unbiased Gaussian per-surface sigma; excludes correlation and systematic bias; not a volume confidence interval")
+    if swath is not None:
+        provenance["sonar_coverage"] = {
+            "method": "observed_polygon_intersection",
+            "quadrature": "one centroid or interior sample per connected polygon within a calculation cell",
+            "grid_values": "area-weighted means; fragments.csv preserves individual samples, signs and areas",
+        }
     provenance["kriging_uncertainty"] = "Point prediction variance conditional on fitted isotropic variogram and exact observations. Excludes variogram parameter uncertainty, unmodelled trends, datum bias and separately calibrated acquisition error. Not combined with user sigma or a volume confidence interval." if config.surface_method == "kriging" else None
     if design is not None:
         provenance["reference"] = profile_comparison["metadata"]
@@ -752,11 +867,24 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
         provenance["survey"]["height_review"] = review
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "summary.json").write_text(json.dumps({"summary": summary, "warnings": warnings, "provenance": provenance}, indent=2))
+    if swath is not None:
+        with (output_dir / "fragments.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["cell_x", "cell_y", "sample_x", "sample_y", "bed_elevation_m",
+                             "reference_elevation_m", "difference_m", "geometric_area_m2", "supported_area_m2",
+                             "exclusion_reason", "bed_prediction_variance_m2", "reference_prediction_variance_m2"])
+            for i, owner in enumerate(owners):
+                ok = sample_valid[i]
+                writer.writerow([*xy[owner], *sample_xy[i], sampled_bed[i] if ok else "",
+                                 sampled_ref[i] if ok else "", sampled_bed[i] - sampled_ref[i] if ok else "",
+                                 sample_area[i], sample_area[i] if ok else 0, sample_reasons[i],
+                                 bed_error[i] if np.isfinite(bed_error[i]) else "",
+                                 reference_error[i] if np.isfinite(reference_error[i]) else ""])
     with (output_dir / "cells.csv").open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["x", "y", "sample_x", "sample_y", "bed_elevation_m", "reference_elevation_m", "difference_m", "supported_area_m2", "valid", "bed_kriging_variance_m2", "bed_kriging_standard_error_m", "reference_kriging_variance_m2", "reference_kriging_standard_error_m", "exclusion_reason", "geometric_area_m2"])
-        for i, ((a, b), (sx, sy), c, d, e, area, ok) in enumerate(zip(xy, sample_xy, bed.ravel(), reference.ravel(), difference.ravel(), areas.ravel(), valid.ravel())):
-            writer.writerow([a, b, sx, sy, c if ok else "", d if ok else "", e if ok else "", area if ok else 0, int(ok), *[float(v) if np.isfinite(v) else "" for v in [bed_variance[i], np.sqrt(bed_variance[i]), reference_variance[i], np.sqrt(reference_variance[i])]], str(reasons[i]), float(geometric_areas[i])])
+        for i, ((a, b), (sx, sy), c, d, e, area, ok) in enumerate(zip(xy, cell_xy, bed.ravel(), reference.ravel(), difference.ravel(), areas.ravel(), valid.ravel())):
+            writer.writerow([a, b, sx if np.isfinite(sx) else "", sy if np.isfinite(sy) else "", c if ok else "", d if ok else "", e if ok else "", area if ok else 0, int(ok), *[float(v) if np.isfinite(v) else "" for v in [bed_variance[i], np.sqrt(bed_variance[i]), reference_variance[i], np.sqrt(reference_variance[i])]], str(reasons[i]), float(geometric_areas[i])])
     with (output_dir / "points.csv").open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["x", "y", "z_elevation_m", "flagged", "used"])
@@ -776,7 +904,8 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
                 path = output_dir / f"{role}_kriging_{kind}.tif"
                 raster.to_file(str(path), driver="GTiff", nodata=-9999.0, co_opts={"COMPRESS": TIFF_COMPRESSION})
                 with rasterio.open(path, "r+") as dst:
-                    dst.update_tags(units=units, quantity=f"point_prediction_{kind}", surface_method="ordinary_kriging",
+                    quantity = f"point_prediction_{kind}" if swath is None else f"fragment_point_prediction_{kind}_summary"
+                    dst.update_tags(units=units, quantity=quantity, surface_method="ordinary_kriging",
                                     includes_excluded_predictions="true", height_reference=config.vertical_datum)
     def array_json(array):
         return [[float(v) if np.isfinite(v) else None for v in row] for row in array]
@@ -787,29 +916,10 @@ def analyze(survey_path: Path, reference_path: Path | None, boundary_path: Path 
     has_patch = (display_valid[:-1, :-1] & display_valid[1:, :-1] &
                  display_valid[:-1, 1:] & display_valid[1:, 1:]).any()
     bed_mesh = bed_samples = None
-    if not has_patch or design is not None:
-        accepted_indices = np.flatnonzero(valid)
-        sample_stride = max(1, math.ceil(len(accepted_indices) / 8000))
-        displayed = accepted_indices[::sample_stride]
-        try:
-            faces, owners = shapely.get_parts(
-                shapely.constrained_delaunay_triangles(clipped_cells[displayed]), return_index=True
-            )
-        except shapely.errors.ShapelyError:
-            # A display triangulation failure must not discard a valid calculation.
-            faces = []
-        if len(faces):
-            # Each exterior ring has three vertices followed by its closing point.
-            vertices = shapely.get_coordinates(faces).reshape(-1, 4, 2)[:, :3].reshape(-1, 2)
-            face_cells = displayed[owners]
-            focus_cell = face_cells[np.argmax(areas.ravel()[face_cells])]
-            bed_mesh = {"x": vertices[:, 0].tolist(), "y": vertices[:, 1].tolist(),
-                        "bed": np.repeat(bed.ravel()[face_cells], 3).tolist(),
-                        "reference": np.repeat(reference.ravel()[face_cells], 3).tolist(),
-                        "cell_count": int(len(np.unique(face_cells))), "focus": sample_xy[focus_cell].tolist()}
-        else:
-            samples = np.column_stack((sample_xy[displayed], bed.ravel()[displayed], reference.ravel()[displayed]))
-            bed_samples = dict(zip(("x", "y", "bed", "reference"), samples.T.tolist()))
+    if swath is not None or not has_patch or design is not None:
+        bed_mesh, bed_samples = swath_preview(polygons, owners, sample_xy, sample_area, sample_valid,
+            sampled_bed, sampled_ref, bed_surface if swath is not None and config.surface_method == "tin" else None,
+            exact=swath is not None)
     point_stride = max(1, math.ceil(len(unique) / 8000))
     result = {"summary": summary, "warnings": warnings, "provenance": provenance,
             "grid": {"x": x[::stride].tolist(), "y": y[::stride].tolist(), "bed": array_json(bed[::stride, ::stride]),

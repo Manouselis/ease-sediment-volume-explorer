@@ -573,3 +573,22 @@ Object.assign(window.EASE_I18N.nl, {
   bedConfirmExport: 'Accepteer beoordeelde bodem voor export',
   bedDownloads: 'Download beoordeelde bodem',
 });
+
+Object.assign(window.EASE_I18N.en, {
+  bedClippedSwath: 'Bed and reference follow the supported sonar footprint.',
+  bedClippedFocus: 'Zoomed to a section of the supported sonar footprint.',
+  bedCandidateLegend: 'Candidate bed surface',
+  bedDrawnArea: 'Preview shows {shown} of {area} m².',
+  bedFlatLegend: 'Flat reference ({height} m)',
+  fragments: 'Sonar fragments CSV',
+  excluded_interpolation_unavailable: 'Elevation unavailable',
+});
+Object.assign(window.EASE_I18N.nl, {
+  bedClippedSwath: 'De bodem en referentie volgen het gebied met geldige sonardekking.',
+  bedClippedFocus: 'Ingezoomd op een deel van het gebied met geldige sonardekking.',
+  bedCandidateLegend: 'Voorlopig bodemoppervlak',
+  bedDrawnArea: 'Weergave toont {shown} van {area} m².',
+  bedFlatLegend: 'Vlakke referentie ({height} m)',
+  fragments: 'Sonarfragmenten CSV',
+  excluded_interpolation_unavailable: 'Hoogte niet beschikbaar',
+});

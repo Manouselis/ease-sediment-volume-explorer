@@ -9,19 +9,16 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from affine import Affine
-from rasterio.features import rasterize
 import shapely
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from shapely.geometry import mapping
 
 from .core import MAX_POINTS, AnalysisError
-from .sonar_bed import recorded_swath
+from .sonar_bed import swath_strips
+from .swath import SwathTiles
 from .sonar_cloud import PREVIEW_POINTS, SECOND, VERTEX_TYPE, _build_cloud, index_parts, ply_header
 
 MAX_VERTICES = 15_000_000
 CHUNK_S = 20
-SUPPORT_CELL_M = .02
 BED_HEADER = "x,y,z,sonar_ping,sonar_beam,sonar_elapsed_s,sample_index,range_m"
 
 
@@ -128,40 +125,6 @@ def process_run(files, settings, folder):
             acoustic.stream.close()
 
 
-def covered_cells(geometry):
-    """Keep only complete support cells, even around holes and swath edges."""
-    if geometry.is_empty:
-        return
-    step = SUPPORT_CELL_M
-    x0, y0, x1, y1 = geometry.bounds
-    left, bottom = np.floor(np.asarray([x0, y0]) / step).astype(int)
-    right, top = np.ceil(np.asarray([x1, y1]) / step).astype(int)
-    shapely.prepare(geometry)
-    for y in range(bottom, top, 512):
-        for x in range(left, right, 512):
-            width, height = min(512, right-x), min(512, top-y)
-            tile = shapely.box(x*step, y*step, (x+width)*step, (y+height)*step)
-            if not shapely.intersects(geometry, tile):
-                continue
-            pixels = rasterize([geometry], out_shape=(height, width),
-                               transform=Affine(step, 0, x*step, 0, -step, (y+height)*step), dtype="uint8")
-            row, col = np.where(pixels)
-            ix, iy = col+x, y+height-row-1
-            boxes = shapely.box(ix*step, iy*step, (ix+1)*step, (iy+1)*step)
-            keep = shapely.covers(geometry, boxes)
-            yield from zip(ix[keep].tolist(), iy[keep].tolist())
-
-
-def cells_footprint(cells):
-    if not cells:
-        return shapely.Polygon()
-    xy = np.asarray(sorted(cells, key=lambda cell: (cell[1], cell[0])))
-    breaks = np.flatnonzero(np.any(np.diff(xy, axis=0) != [1, 0], axis=1)) + 1
-    first, last = xy[np.r_[0, breaks]], xy[np.r_[breaks-1, len(xy)-1]]
-    a, b = first * SUPPORT_CELL_M, (last + 1) * SUPPORT_CELL_M
-    return shapely.union_all(shapely.box(a[:, 0], a[:, 1], b[:, 0], b[:, 1]))
-
-
 def prepare_run(folder: Path, raw: str):
     try:
         options = BedRunSelection.model_validate_json(raw)
@@ -176,7 +139,7 @@ def prepare_run(folder: Path, raw: str):
     # interpolation input, while the independent swath retains the observed gaps.
     buckets = {}
     spacing = options.spacing_m
-    cells = set()
+    swath = SwathTiles()
     previous = None
     previous_reset = None
     reset_gaps = kept = 0
@@ -209,7 +172,7 @@ def prepare_run(folder: Path, raw: str):
         kept += len(new)
         if rows:
             xyz = np.asarray(rows)
-            cells.update(covered_cells(recorded_swath(xyz, np.asarray(indices), xyz, options.max_edge_m)))
+            swath.add(swath_strips(xyz, np.asarray(indices), xyz, options.max_edge_m))
         for point in new:
             cell = tuple(np.floor(np.asarray(point[:2]) / spacing).astype(np.int64))
             buckets.setdefault(cell, point)
@@ -222,12 +185,14 @@ def prepare_run(folder: Path, raw: str):
             buckets = rebinned
     if not buckets:
         raise AnalysisError("too_few_points")
-    footprint = cells_footprint(cells)
-    area = float(footprint.area)
+    tiles = swath.finish()
+    area = float(shapely.area(tiles).sum())
     coverage = None
-    if area > 0:
-        coverage = json.dumps(mapping(footprint) | {"crs": {"type":"name", "properties":{"name":"EPSG:28992"}}},
-                              separators=(",", ":"))
+    if tiles:
+        features = (f'{{"type":"Feature","properties":{{}},"geometry":{shapely.to_geojson(tile)}}}' for tile in tiles)
+        coverage = ('{"type":"FeatureCollection","ease_swath":"tiles",'
+                    '"crs":{"type":"name","properties":{"name":"EPSG:28992"}},"features":[' +
+                    ",".join(features) + "]}")
     xyz_csv = BED_HEADER + "\n" + "\n".join(",".join(map(str, point)) for point in buckets.values()) + "\n"
     return {"csv": xyz_csv, "coverage": coverage, "point_count": len(buckets), "kept": kept,
             "spacing_m": spacing, "swath_area_m2": area}

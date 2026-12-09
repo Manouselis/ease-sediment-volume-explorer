@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#123c4b">
   <title>EASE · Sediment volume explorer</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23123c4b'/%3E%3Cpath d='M10 25Q21 14 32 25T54 25M10 37Q21 26 32 37T54 37M10 49Q21 38 32 49T54 49' fill='none' stroke='%2382cfbb' stroke-width='4'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=whole-recording-1">
+  <link rel="stylesheet" href="/static/styles.css?v=clipped-swath-1">
   <script defer src="/static/plotly.min.js"></script>
-  <script defer src="/static/i18n.js?v=whole-recording-1"></script>
-  <script defer src="/static/app.js?v=whole-recording-1"></script>
+  <script defer src="/static/i18n.js?v=clipped-swath-1"></script>
+  <script defer src="/static/app.js?v=clipped-swath-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -344,7 +344,7 @@
           <div class="metric-grid"><article class="metric-card primary-metric"><div class="metric-label" data-i18n="above"></div><div class="metric-value"><span id="metric-above"></span><small>m³</small></div><p data-i18n="positiveDescription"></p></article><article class="metric-card"><div class="metric-label" data-i18n="below"></div><div class="metric-value"><span id="metric-below"></span><small>m³</small></div><p data-i18n="negativeDescription"></p></article><article class="metric-card"><div class="metric-label" data-i18n="validArea"></div><div class="metric-value"><span id="metric-area"></span><small>m²</small></div><p data-i18n="areaDescription"></p></article><article class="metric-card"><div class="metric-label" data-i18n="coverage"></div><div class="metric-value"><span id="metric-coverage"></span><small>%</small></div><p data-i18n="coverageDescription"></p></article></div>
           <div class="interpretation-card"><span class="info-icon" aria-hidden="true">i</span><div><h3 data-i18n="interpretation"></h3><p id="result-interpretation"></p><p class="reference-description"><strong data-i18n="referenceLabel"></strong><span id="result-reference-note"></span></p></div></div>
           <div class="result-lower"><section class="detail-card"><div class="detail-heading"><h3 data-i18n="quality"></h3><p data-i18n="qualityHint"></p></div><dl class="quality-grid" id="quality-values"></dl></section><section class="detail-card warning-card"><div class="detail-heading"><h3 data-i18n="warnings"></h3></div><ul id="warning-list"></ul></section></div>
-          <section class="export-card"><div><h3 data-i18n="exports"></h3><p data-i18n="exportsHint"></p></div><a class="button button-primary" id="export-bundle" href="#" download><span data-i18n="bundle"></span><span aria-hidden="true">↓</span></a><div class="export-links"><a id="export-cells" href="#" download data-i18n="cells"></a><a id="export-geotiff" href="#" download data-i18n="geotiff"></a><a id="export-summary" href="#" download data-i18n="summary"></a><a id="export-points" href="#" download data-i18n="points"></a></div></section>
+          <section class="export-card"><div><h3 data-i18n="exports"></h3><p data-i18n="exportsHint"></p></div><a class="button button-primary" id="export-bundle" href="#" download><span data-i18n="bundle"></span><span aria-hidden="true">↓</span></a><div class="export-links"><a id="export-cells" href="#" download data-i18n="cells"></a><a id="export-fragments" href="#" download data-i18n="fragments" hidden></a><a id="export-geotiff" href="#" download data-i18n="geotiff"></a><a id="export-summary" href="#" download data-i18n="summary"></a><a id="export-points" href="#" download data-i18n="points"></a></div></section>
           <section class="provenance-card"><h3 data-i18n="provenance"></h3><p data-i18n="method"></p><div id="result-source"></div><p id="resolved-method" class="field-hint"></p></section>
         </div>
       </section>

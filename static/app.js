@@ -163,7 +163,7 @@
     $('status-text').textContent = t('ready');
     $('workspace-status').className = 'workspace-status';
     // No old export URL remains exposed after input changes.
-    ['bundle','cells','geotiff','summary','points','design','comparison'].forEach(key => $('export-' + key).removeAttribute('href'));
+    ['bundle','cells','fragments','geotiff','summary','points','design','comparison'].forEach(key => $('export-' + key).removeAttribute('href'));
     $('profile-export-bundle').removeAttribute('href');
   }
 
@@ -1015,6 +1015,11 @@
     }
     if (data.pointCount < 3) return showError('too_few_points', {}, true, 'bed-error');
     if (!state.rosBed) state.preBedCoordinates = Object.fromEntries(['crs','vertical-datum','z-convention'].map(id => [id, $(id).value]));
+    const cell = $('cell-size');
+    if (data.provenance.whole_recording && data.provenance.picker.far_m <= .60 && cell.value === cell.defaultValue) {
+      state.preBedCoordinates['cell-size'] = cell.value;
+      cell.value = '0.2';
+    }
     $('crs').value = 'EPSG:28992';
     $('vertical-datum').value = data.datum;
     $('z-convention').value = 'elevation';
@@ -1402,9 +1407,10 @@
     $('results').hidden = false; $('chart-empty').hidden = true;
     $('analysis-chart-card').hidden = false;
     $('chart').hidden = false; $('chart-toolbar').hidden = false; $('chart-footer').hidden = false;
-    $('metric-above').textContent = fmt(s.positive_volume_m3);
-    $('metric-below').textContent = fmt(Math.abs(s.negative_volume_m3));
-    $('metric-area').textContent = fmt(s.valid_area_m2, 0);
+    const fragmentResult = Boolean(r.provenance.sonar_coverage);
+    $('metric-above').textContent = fmt(s.positive_volume_m3, fragmentResult ? 3 : 1);
+    $('metric-below').textContent = fmt(Math.abs(s.negative_volume_m3), fragmentResult ? 3 : 1);
+    $('metric-area').textContent = fmt(s.valid_area_m2, fragmentResult ? 2 : 0);
     $('metric-coverage').textContent = fmt(s.coverage_percent);
     $('result-interpretation').textContent = t(s.source_kind === 'reviewed_ros_bed' ? 'bedScenario' : s.reference_type + 'Result');
     $('result-reference-note').textContent = state.resultNoteAuto
@@ -1438,6 +1444,7 @@
     const warnings = $('warning-list'); warnings.replaceChildren();
     for (const warning of r.warnings || []) warnings.append(el('li', t('warningMessages.' + warning.code)));
     warnings.closest('section').hidden = !(r.warnings?.length);
+    $('export-fragments').hidden = !r.exports?.fragments;
     for (const [key, url] of Object.entries(r.exports || {})) {
       const node = $('export-' + key);
       if (!node) continue;
@@ -1490,6 +1497,7 @@
     if (state.view === 'bed') {
       const focused = state.bedPatchFocused;
       const mesh = r.bed_mesh && (focused ? focusBedMesh(r.bed_mesh, s.cell_size_m) : r.bed_mesh);
+      const clippedSwath = Boolean(r.provenance.sonar_coverage);
       const samples = r.bed_samples;
       const patches = mesh || samples;
       const focusButton = $('focus-bed-patch');
@@ -1497,8 +1505,14 @@
       focusButton.textContent = t(focused ? 'bedFullReach' : 'bedFocusPatch');
       const sparseNote = $('bed-sparse-note');
       sparseNote.hidden = !patches;
-      if (mesh) sparseNote.textContent = focused ? t('bedFocused')
-        : t('bedPatches').replace('{count}',fmt(mesh.cell_count,0));
+      if (mesh) {
+        sparseNote.textContent = focused ? t(clippedSwath ? 'bedClippedFocus' : 'bedFocused') : clippedSwath
+          ? t('bedClippedSwath') : t('bedPatches').replace('{count}',fmt(mesh.cell_count,0));
+        if (clippedSwath && !focused && mesh.display_area_m2 < s.valid_area_m2 - .01) {
+          sparseNote.textContent += ' ' + t('bedDrawnArea')
+            .replace('{shown}', fmt(mesh.display_area_m2,2)).replace('{area}', fmt(s.valid_area_m2,2));
+        }
+      }
       else if (samples) sparseNote.textContent = t('bedSparse').replace('{count}',fmt(samples.x.length,0));
       const hover = key => `${unitTitle('xAxis')}: %{x:.2f}<br>${unitTitle('yAxis')}: %{y:.2f}<br>${unitTitle('zAxis')}: %{z:.2f}<extra>${t(key)}</extra>`;
       const extent = values => values.reduce(([min,max],v) => [Math.min(min,v),Math.max(max,v)],[Infinity,-Infinity]);
@@ -1513,10 +1527,10 @@
       const zPadding=Math.max(rawZSpan*.08,.05);
       const zRange=[zMin-zPadding,zMax+zPadding], zSpan=zRange[1]-zRange[0];
       const autoFactor=rawZSpan<=1e-9 ? 1 : Math.max(1,Math.min(100,Math.round(.32*Math.max(xSpan,ySpan)/zSpan)));
-      const factor=state.verticalScale==='auto' ? autoFactor : Number(state.verticalScale);
+      const factor=state.verticalScale==='auto' ? Math.min(autoFactor, clippedSwath ? 5 : 100) : Number(state.verticalScale);
       const scaledZSpan=zSpan*factor;
       const longest=Math.max(xSpan,ySpan,scaledZSpan,1);
-      const sceneScale=state.plotWidth<500 ? 1.2 : 1.9;
+      const sceneScale=state.plotWidth<500 ? 1.2 : clippedSwath ? 2.45 : 1.9;
       $('chart-summary').dataset.verticalScale=String(factor);
       $('chart-summary').textContent=factor===1 ? t('trueProportions') : t('verticalSummary').replace('{factor}',fmt(factor,0));
       $('vertical-scale-note').dataset.factor=String(factor);
@@ -1526,15 +1540,18 @@
       const colorbar = {title:{text:unitTitle('zAxis'),side:'right',font:{size:10}},thickness:10,len:.7,tickfont:{size:9}};
       if (mesh) {
         const i = Array.from({length:mesh.x.length/3}, (_,face) => 3*face);
+        const referenceName = r.provenance.surface_generation.reference.method === 'constant'
+          ? t('bedFlatLegend').replace('{height}', fmt(r.provenance.configuration.reference_elevation, 3)) : t('refTrace');
+        const bedLabel = clippedSwath ? 'bedCandidateLegend' : 'bedTrace';
         const faces = {type:'mesh3d',x:mesh.x,y:mesh.y,i,j:i.map(v=>v+1),k:i.map(v=>v+2),
           lighting:{ambient:1,diffuse:0,specular:0},showlegend:true,flatshading:true};
         data = [
           {...faces,z:mesh.bed,intensity:mesh.bed,colorscale,colorbar,showscale:true,
-           legendgroup:'bed',name:t('bedTrace'),hovertemplate:hover('bedTrace')},
-          {...faces,z:mesh.reference,color:'#b58240',opacity:.65,showscale:false,
-           legendgroup:'reference',name:t('refTrace'),hovertemplate:hover('refTrace')}
+           legendgroup:'bed',name:t(bedLabel),hovertemplate:hover(bedLabel)},
+          {...faces,z:mesh.reference,color:'#b58240',opacity:clippedSwath ? .45 : .65,showscale:false,
+           legendgroup:'reference',name:referenceName,hovertemplate:hover('refTrace')}
         ];
-        if (!focused) {
+        if (!focused && !clippedSwath) {
           // Keep subpixel patches visible without widening the surface itself.
           for (const [role,color] of [['bed','#216e76'],['reference','#b58240']]) {
             const edges = values => i.flatMap(v => [values[v],values[v+1],values[v+2],values[v],null]);
@@ -1565,9 +1582,11 @@
         scene:{
         xaxis:{...sceneAxis,title:{text:state.plotWidth<500?t('xAxisShort'):unitTitle('xAxis'),font:{size:10}},nticks:3,tickformat:'.0f',range:[xMin-xyPadding,xMin-xyPadding+xSpan]},
         yaxis:{...sceneAxis,title:{text:state.plotWidth<500?t('yAxisShort'):unitTitle('yAxis'),font:{size:10}},nticks:4,tickformat:'.0f',range:[yMin-xyPadding,yMin-xyPadding+ySpan]},
-        zaxis:{...sceneAxis,title:{text:unitTitle('zAxis'),font:{size:10}},showticklabels:true,nticks:5,tickformat:'.1f',range:zRange},
+        zaxis:{...sceneAxis,title:{text:unitTitle('zAxis'),font:{size:10}},showticklabels:true,
+          nticks:clippedSwath && !focused ? 2 : 5,tickformat:clippedSwath ? '.2f' : '.1f',range:zRange},
         aspectmode:'manual',aspectratio:{x:sceneScale*xSpan/longest,y:sceneScale*ySpan/longest,z:sceneScale*scaledZSpan/longest},
-        camera:{eye:patches?{...acrossTrackEye(patches.x,patches.y),z:1.2}:{x:1.45,y:-1.65,z:.95},up:{x:0,y:0,z:1},projection:{type:patches?'orthographic':'perspective'}},dragmode:'orbit',bgcolor:'#fff'}};
+        camera:{eye:patches?{...acrossTrackEye(patches.x,patches.y),z:clippedSwath ? .95 : 1.2}:{x:1.45,y:-1.65,z:.95},
+          up:{x:0,y:0,z:1},projection:{type:patches?'orthographic':'perspective'}},dragmode:'orbit',bgcolor:'#fff'}};
       // Only the scene aspect changes. Z arrays, hover values and volume remain in metres.
     } else if (state.view === 'uncertainty') {
       const role = $('uncertainty-role').value;
@@ -1708,6 +1727,7 @@
   $('analysis-form').addEventListener('submit',runAnalysis);
   $('setup-fields').addEventListener('input', event => {
     if (event.target.type === 'file') return;
+    if (event.target.id === 'cell-size' && state.preBedCoordinates) delete state.preBedCoordinates['cell-size'];
     if (event.target.id === 'max-edge' && state.cloud?.bed_index) state.preparedBed = null;
     if (event.target.id === 'reference-mode' && $('reference-mode').value !== 'file') $('reference-type').value = 'design';
     if (['crs','vertical-datum','z-convention','survey-preprocess'].includes(event.target.id)) {

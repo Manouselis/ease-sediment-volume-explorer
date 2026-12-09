@@ -124,8 +124,10 @@ For a volume scenario, choose **Find bed returns for volume**. Review the
 picks, then select **Accept reviewed bed and set reference**. Enter a flat
 reference elevation in the displayed height datum and run the analysis.
 Standard designs require a surveyed NAP tie and the applicable profile
-details. Reference notes are optional. The result uses the supported
-swath. Confirm the bed elevations with independent soundings before using
+details. Reference notes are optional. Whole-recording analysis clips the grid
+to the observed swath and retains partially covered areas. Shallow recordings
+start at a 0.20 m grid when the control is at its standard default.
+Confirm the bed elevations with independent soundings before using
 the volume as a field estimate. [Bed review guide](docs/SONAR_BED_REVIEW.md)
 
 **GPS track, sonar frames and recording details** shows the inspection plots
@@ -136,7 +138,8 @@ and lets you download a diagnostic report. [ROS bag guide](docs/ROSBAG_REVIEW.md
 See [ALGORITHMS.md](docs/ALGORITHMS.md) for the exact processing, equation, filtering and numerical limitations.
 
 - `summary.json`: totals, warnings, input hashes, configuration, dataset metadata and upstream commit.
-- `cells.csv`: regular cell centre, actual integration sample, bed/reference elevations, signed difference, **supported area**, validity. Use this area for volume reproduction.
+- `cells.csv`: regular cell centre, bed and reference elevations, signed difference, supported area and validity. For whole ROS recordings, cells with multiple fragments show area-weighted values.
+- `fragments.csv`: whole ROS recording only. Use each accepted fragment's difference and area to reproduce the positive and negative totals. The ZIP also includes the tiled candidate swath in `observed-swath.geojson`.
 - `points.csv`: exact-XY median observations, potential-outlier flags and whether used. Flag mode preserves them; exclusion is an explicit choice. Original uploads remain alongside outputs.
 - `bed.tif`, `reference.tif`, `difference.tif`: georeferenced masked grids with CRS/datum/sign tags. **Partial-cell areas are in the cell CSV**; multiplying every GeoTIFF pixel by a full cell area will overcount clipped borders.
 - `bundle.zip`: all surface result files, plus Kriging uncertainty products when selected. Browser plots may be decimated for display; calculations and exports are full resolution.

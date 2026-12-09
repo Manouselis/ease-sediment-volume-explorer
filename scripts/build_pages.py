@@ -45,7 +45,7 @@ def build(destination: Path, source: str):
                                 '  <script defer src="./hosting.js"></script>\n'
                                 f'  <script defer src="./static/browser-engine.js?v={source[:12]}"></script>\n'
                                 '  <script defer src="./static/app.js')
-    app_html = app_html.replace('?v=survey-preprocess-1', f'?v={source[:12]}')
+    app_html = app_html.replace('?v=clipped-swath-1', f'?v={source[:12]}')
     app_html = app_html.replace('./hosting.js"', f'./hosting.js?v={source[:12]}"')
     (explorer / "index.html").write_text(app_html)
 

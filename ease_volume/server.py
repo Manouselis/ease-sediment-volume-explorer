@@ -262,6 +262,9 @@ def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(F
         if "summary" in result:
             names += ["cells.csv", "points.csv", "bed.tif", "reference.tif", "difference.tif"]
             exports.update(cells="cells.csv", points="points.csv", geotiff="difference.tif")
+            if (folder / "fragments.csv").is_file():
+                names.append("fragments.csv")
+                exports["fragments"] = "fragments.csv"
         if "profile" in result:
             names += ["comparison.csv", "reference_xyz.csv"]
             exports.update(comparison="comparison.csv", design="reference_xyz.csv")
@@ -297,7 +300,7 @@ def run_analysis(request: Request, config: str = Form("{}"), demo: bool = Form(F
 @app.get("/api/results/{result_id}/{filename}")
 def export_result(request: Request, result_id: str, filename: str):
     allowed = {"summary.json", "cells.csv", "points.csv", "bed.tif", "reference.tif", "difference.tif",
-               "comparison.csv", "reference_xyz.csv", "bundle.zip"}
+               "comparison.csv", "reference_xyz.csv", "fragments.csv", "bundle.zip"}
     allowed.update(f"{role}_kriging_{kind}.tif" for role in ["bed", "reference"] for kind in ["variance", "standard_error"])
     if len(result_id) != 32 or any(c not in "0123456789abcdef" for c in result_id) or filename not in allowed:
         return JSONResponse(status_code=404, content={"error": {"code": "not_found", "params": {}}})

@@ -69,7 +69,7 @@ def project_rd_new(enu, origin):
     return np.column_stack((easting, northing))
 
 
-def recorded_swath(xyz, sonar_index, accepted, max_edge):
+def swath_strips(xyz, sonar_index, accepted, max_edge):
     """Use only the four observed corners of each consecutive ping/beam patch."""
     accepted_xy = {tuple(point) for point in accepted[:, :2]}
     points = {}
@@ -87,7 +87,7 @@ def recorded_swath(xyz, sonar_index, accepted, max_edge):
         patches.append([a[0], b[0], c[0], d[0]])
         indices.append((ping, beam))
     if not patches:
-        return shapely.Polygon()
+        return np.empty(0, dtype=object)
     coords = np.asarray(patches)
     edges = np.linalg.norm(np.roll(coords, -1, axis=1) - coords, axis=2)
     within = (edges <= max_edge).all(axis=1)
@@ -98,7 +98,7 @@ def recorded_swath(xyz, sonar_index, accepted, max_edge):
     valid = shapely.is_valid(polygons) & (areas > 1e-10)
     coords, indices, areas, polygons = coords[valid], indices[valid], areas[valid], polygons[valid]
     if not len(polygons):
-        return shapely.Polygon()
+        return polygons
     # Collapse adjacent quads into one strip when the outline is simple and
     # preserves the summed quad area. Folded swaths retain their original quads.
     breaks = np.flatnonzero(np.any(np.diff(indices, axis=0) != [0, 1], axis=1)) + 1
@@ -111,4 +111,8 @@ def recorded_swath(xyz, sonar_index, accepted, max_edge):
             strips.append(strip)
         else:
             strips.extend(polygons[first:last])
-    return shapely.union_all(strips)
+    return np.asarray(strips, dtype=object)
+
+
+def recorded_swath(xyz, sonar_index, accepted, max_edge):
+    return shapely.union_all(swath_strips(xyz, sonar_index, accepted, max_edge))
